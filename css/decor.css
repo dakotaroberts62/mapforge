@@ -1,0 +1,30 @@
+/* MapForge – decorations (decor-ui.js) */
+#cDecor{pointer-events:none}
+/* edit mode: tokens step back so props can be placed under them */
+body.decor-edit .tok{pointer-events:none;opacity:.45}
+body.decor-edit #tokBar{display:none}
+#decorTray{position:absolute;left:6px;right:6px;bottom:6px;z-index:26;background:rgba(20,14,8,.96);border:1px solid var(--accent);border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+#decorTray[hidden],body.pv #decorTray,body.tv #decorTray,body.role-player #decorTray{display:none!important}
+.dt-head{display:flex;gap:6px;align-items:center}
+.dt-hint{flex:1;min-width:0;font-size:13px;color:var(--text);padding-left:4px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dt-head button{min-width:48px;min-height:44px;padding:0 10px;font-size:18px}
+.dt-head button.primary{font-size:15px}
+.dt-head button:disabled{opacity:.35}
+.dt-rot{display:inline-block;transition:transform .15s}
+.dt-strip{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:2px;scrollbar-width:thin}
+.dt-item{flex:none;width:64px;min-height:64px;padding:4px 2px 3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:10px;background:#3a2e22}
+.dt-item canvas{width:40px;height:40px;display:block;pointer-events:none}
+.dt-item .dt-glyph{font-size:22px;line-height:40px;height:40px}
+.dt-item .dt-lbl{font-size:11px;line-height:1.1;color:var(--dim);white-space:nowrap;max-width:62px;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.dt-item[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);box-shadow:inset 0 0 0 2px var(--accent2)}
+.dt-item[aria-pressed=true] .dt-lbl{color:var(--accent2);font-weight:700}
+.dt-sep{flex:none;writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);padding:0 1px;text-align:center;border-left:1px solid var(--line)}
+/* landscape phones: one compact row (tools block on the left, strip fills the rest) */
+@media (orientation:landscape) and (max-height:520px){
+  #decorTray{flex-direction:row;align-items:center;left:4px;right:4px;bottom:4px;padding:4px}
+  .dt-hint{display:none}
+  .dt-head{display:grid;grid-template-columns:44px 44px;grid-auto-rows:44px;gap:4px;flex:none}
+  .dt-head button{min-width:44px;min-height:44px;padding:0}
+  .dt-head #dtDone{grid-column:1/3}
+  .dt-strip{flex:1;align-items:center}
+}

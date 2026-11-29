@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#14100c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MapForge">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>MapForge – D&amp;D battle maps</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="css/decor.css">
+</head>
+<body class="role-dm">
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><span class="logo">⚔</span> MapForge</div>
+    <div id="stats"></div>
+    <button id="btnMirror" class="chip" title="Full-screen player view (for HDMI mirroring)">📺 Mirror</button>
+  </header>
+
+  <main id="viewport">
+    <div id="stage">
+      <canvas id="cMain"></canvas>
+      <canvas id="cGrid"></canvas>
+      <div id="tokLayer"></div>
+      <canvas id="cFog"></canvas>
+    </div>
+    <div id="loading">Forging map…</div>
+    <div id="waiting"><div><div class="big">⚔ MapForge</div><div>Player view · waiting for the DM…</div><div class="small" id="fsHint">Tap for full screen</div></div></div>
+    <div id="toast"></div>
+    <div id="tokBar" hidden>
+      <div id="tokBarInfo"></div>
+      <button id="tbHide">Hide</button><button id="tbDup">Copy</button><button id="tbRemove" class="danger">Remove</button><button id="tbDone">Done</button>
+    </div>
+    <div id="peekBadge" hidden>DM</div>
+  </main>
+
+  <section id="panel">
+    <button id="panelToggle" aria-expanded="true"><span class="grip"></span><span id="panelTitle">Controls</span></button>
+    <div id="panelBody">
+      <div class="row seg" id="segType" role="group" aria-label="Map type">
+        <button data-type="dungeon">Dungeon</button><button data-type="cave">Cave</button><button data-type="forest">Forest</button><button data-type="town">Town</button>
+      </div>
+      <div class="row seg" id="segSize" role="group" aria-label="Map size">
+        <button data-size="small">Small</button><button data-size="medium">Medium</button><button data-size="large">Large</button>
+      </div>
+      <div class="row seedrow">
+        <label for="seed">Seed</label>
+        <input id="seed" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="24" placeholder="enter a seed">
+        <button id="btnLoad" class="chip">Load</button>
+      </div>
+      <div class="row"><button id="btnNew" class="primary">🎲 New map</button></div>
+      <div class="row"><select id="saved" aria-label="Saved maps"><option value="">Saved maps (tokens &amp; fog kept)…</option></select></div>
+      <div class="row tools">
+        <button id="btnGrid" class="toggle">▦ Grid</button>
+        <button id="btnNames" class="toggle">🏷 Names</button>
+        <button id="btnSave">💾 Save PNG</button>
+        <button id="btnFit">⤢ Fit</button>
+      </div>
+      <div class="row tools">
+        <button id="btnLock" class="toggle" aria-pressed="false" title="Freeze pan &amp; zoom (docked phone mirrored to a TV)">🔓 Lock view</button>
+      </div>
+
+      <h3>Tokens</h3>
+      <div class="row tools">
+        <button id="btnAddPc" class="accent">＋ Character</button>
+        <button id="btnAddMon" class="accent">＋ Monster</button>
+      </div>
+      <ul id="tokList"></ul>
+
+      <h3>Fog of war <span class="sub">(hidden from players)</span></h3>
+      <div class="row tools">
+        <button id="btnFog" class="toggle">🌫 Fog</button>
+        <button id="btnRevealAll">Reveal all</button>
+        <button id="btnHideAll">Hide all</button>
+      </div>
+      <div class="row seg" id="segBrush" role="group" aria-label="Fog brush">
+        <button data-brush="off">Move</button><button data-brush="reveal">Reveal brush</button><button data-brush="hide">Hide brush</button>
+      </div>
+      <div class="row seg" id="segBrushSize" role="group" aria-label="Brush size">
+        <button data-bs="1">S</button><button data-bs="2">M</button><button data-bs="3">L</button><button data-bs="5">XL</button>
+      </div>
+      <label class="check"><input type="checkbox" id="chkAutoReveal"> Auto-reveal around characters (6 squares)</label>
+
+      <h3>TV / second screen</h3>
+      <div class="row tools">
+        <button id="btnCast" class="accent">📡 Cast to TV</button>
+        <button id="btnPlayerWin">🪟 Player window</button>
+      </div>
+      <div id="castStatus" class="note"></div>
+      <label class="check"><input type="checkbox" id="chkFollow"> TV follows my zoom &amp; pan</label>
+      <div class="row tools">
+        <button id="btnMirror2" class="accent">📺 Mirror mode (full screen)</button>
+        <button id="btnInstall" hidden>⬇ Install app</button>
+      </div>
+      <p class="note">Mirror mode shows the <b>player view</b> only. To peek at DM info, <b>hold the bottom edge</b> of the screen with your thumb – it hides again when you let go.</p>
+    </div>
+  </section>
+</div>
+
+<div id="tvbar" hidden>
+  <span id="tvSeed"></span>
+  <button id="tvLock" class="toggle" aria-pressed="false">🔓 Lock view</button><button id="tvGrid">Grid</button><button id="tvNames">Names</button><button id="tvBrush">Brush: off</button><button id="tvNew">New map</button><button id="tvExit" class="danger">Exit</button>
+</div>
+
+<div id="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true">
+    <div class="sheet-head"><h2 id="sheetTitle">New token</h2><button id="sheetClose" class="chip" aria-label="Close">✕</button></div>
+    <div class="sheet-body">
+      <div class="preview"><canvas id="prev" width="192" height="192"></canvas></div>
+
+      <div id="fPc" hidden>
+        <label>Name<input id="pcName" type="text" maxlength="24" placeholder="e.g. Thorin" autocomplete="off"></label>
+        <label>Class / race<input id="pcClass" type="text" maxlength="30" list="classList" placeholder="e.g. Dwarf Fighter" autocomplete="off"></label>
+        <datalist id="classList"></datalist>
+      </div>
+
+      <div id="fMon" hidden>
+        <label>Find monster<input id="moSearch" type="search" placeholder="search… (goblin, dragon, ogre)" autocomplete="off"></label>
+        <div id="moList" class="molist" role="listbox"></div>
+        <label>Name (custom monsters too)<input id="moName" type="text" maxlength="24" placeholder="pick above or type your own" autocomplete="off"></label>
+        <div class="two">
+          <label>How many<select id="moCount"></select></label>
+          <label class="check inl"><input type="checkbox" id="moHidden"> Start hidden from players</label>
+        </div>
+      </div>
+
+      <label>Size<select id="tkSize"></select></label>
+      <div class="lbl">Color</div>
+      <div id="swatches" class="swatches"></div>
+      <div class="lbl">Face</div>
+      <div id="faces" class="faces"></div>
+      <label id="initWrap">Initials<input id="tkInit" type="text" maxlength="3" autocomplete="off" autocapitalize="characters"></label>
+    </div>
+    <div class="sheet-foot"><button id="sheetCancel">Cancel</button><button id="sheetOk" class="primary">Add token</button></div>
+  </div>
+</div>
+
+<script src="js/rng.js"></script>
+<script src="js/gen.js"></script>
+<script src="js/render.js"></script>
+<script src="js/tokens.js"></script>
+<script src="js/fog.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/decor.js"></script>
+<script src="js/decor-ui.js"></script>
+<script src="js/tokens-ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

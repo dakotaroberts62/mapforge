@@ -1,0 +1,7 @@
+# bulky / generated — not needed on GitHub Pages
+screenshots-v1/
+screenshots-decor/
+tools/node_modules/
+tools/bin/
+*.log
+.DS_Store

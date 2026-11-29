@@ -1,0 +1,741 @@
+/* MapForge – app shell: UI, pan/zoom, tokens, fog, TV/mirror/peek, sync */
+(function (g) {
+  'use strict';
+  const DM = g.DM;
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  const ROLE = qs.get('view') === 'player' || DM.Sync.isReceiver ? 'player' : 'dm';
+  document.body.className = ROLE === 'player' ? 'role-player pv no-state' : 'role-dm';
+
+  const vp = $('viewport'), stage = $('stage'), cMain = $('cMain'), cGrid = $('cGrid'), cFog = $('cFog'), tokLayer = $('tokLayer');
+  const TYPE_NAMES = DM.TYPES;
+  const SIZE_NAMES = { small: 'Small', medium: 'Medium', large: 'Large' };
+  const PEEK_H = 64;
+
+  const S = {
+    type: 'dungeon', size: 'medium', seed: '', grid: true, names: true, autoReveal: true,
+    tokens: [], fog: null, sel: null, brush: 'off', brushSize: 2, follow: false,
+    mirror: false, peek: false,
+  };
+  let map = null, info = null, curKey = '';
+
+  /* ------------------------------------------------------------ extensions (feature modules: decor, …)
+     Modules push an object onto DM.ext before app.js loads. Optional hooks:
+     init(api) · onMapLoad({map,info,rec,role}) · onModeChange({pv,mirror,peek}) · onSaveRecord(rec) · keepRecord()
+     onBuildState(state) · onRemoteState(state) · onExport(ctx,info) · onPointerDown(p,e)→claim · onPointerMove(p,e)
+     onPointerUp(p,e) · onTap(p,e)→consumed · onKey(e)→consumed */
+  const EXT = DM.ext || (DM.ext = []);
+  function ext(name, ...a) { for (const m of EXT) if (typeof m[name] === 'function') { try { m[name](...a); } catch (e) { console.error(e); } } }
+  function extAny(name, ...a) { for (const m of EXT) if (typeof m[name] === 'function') { try { if (m[name](...a)) return m; } catch (e) { console.error(e); } } return null; }
+  const view = { s: 1, x: 0, y: 0, user: false, fitS: 1, lock: false }; // lock = pan/zoom frozen (docked phone mirrored to a TV)
+  let lastFollow = null;
+
+  /* ------------------------------------------------------------ storage */
+  const DBK = 'mapforge.v1';
+  function dbGet() { try { return JSON.parse(localStorage.getItem(DBK)) || { maps: {}, settings: {} }; } catch (e) { return { maps: {}, settings: {} }; } }
+  function dbSet(db) { try { localStorage.setItem(DBK, JSON.stringify(db)); } catch (e) { /* quota */ } }
+  const keyOf = (t, s, seed) => `${t}|${s}|${seed}`;
+  function saveSettings() {
+    if (ROLE !== 'dm') return;
+    const db = dbGet(); db.settings = { type: S.type, size: S.size, seed: S.seed, grid: S.grid, names: S.names, autoReveal: S.autoReveal }; dbSet(db);
+  }
+  function saveMap() {
+    if (ROLE !== 'dm' || !map) return;
+    const db = dbGet(), k = keyOf(S.type, S.size, S.seed);
+    const hasFog = S.fog && (S.fog.on || DM.Fog.count(S.fog) > 0);
+    if (!S.tokens.length && !hasFog && !extAny('keepRecord')) delete db.maps[k];
+    else { const rec = db.maps[k] = { type: S.type, size: S.size, seed: S.seed, t: Date.now(), tokens: S.tokens, fog: { on: !!S.fog.on, rle: DM.Fog.encode(S.fog) } }; ext('onSaveRecord', rec); }
+    const keys = Object.keys(db.maps).sort((a, b) => db.maps[b].t - db.maps[a].t);
+    keys.slice(40).forEach((x) => delete db.maps[x]);
+    dbSet(db); fillSaved();
+  }
+  function fillSaved() {
+    const sel = $('saved'); if (!sel) return;
+    const db = dbGet();
+    const keys = Object.keys(db.maps).sort((a, b) => db.maps[b].t - db.maps[a].t);
+    sel.innerHTML = '<option value="">Saved maps (tokens &amp; fog kept)…</option>' + keys.map((k) => {
+      const m = db.maps[k];
+      return `<option value="${k}">${TYPE_NAMES[m.type]} · ${SIZE_NAMES[m.size]} · ${m.seed} — ${m.tokens.length} token${m.tokens.length === 1 ? '' : 's'}</option>`;
+    }).join('');
+  }
+
+  /* ------------------------------------------------------------ helpers */
+  let toastT = 0;
+  function toast(msg, ms) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('on');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms || 2600);
+  }
+  const pv = () => ROLE === 'player' || (S.mirror && !S.peek);
+  function updateModeClasses() {
+    document.body.classList.toggle('pv', pv());
+    document.body.classList.toggle('tv', S.mirror);
+    document.body.classList.toggle('peeking', S.mirror && S.peek);
+    $('peekBadge').hidden = !(S.mirror && S.peek);
+    document.body.classList.toggle('nonames', !S.names);
+    renderTokens();
+    ext('onModeChange', { pv: pv(), mirror: S.mirror, peek: S.peek });
+  }
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const vpSize = () => { const r = vp.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, t: r.top }; };
+
+  /* ------------------------------------------------------------ view */
+  function applyView() { stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`; }
+  function clampView() {
+    if (!info) return;
+    const { w, h } = vpSize(), m = 70;
+    const mw = info.W * view.s, mh = info.H * view.s;
+    view.x = Math.min(w - m, Math.max(m - mw, view.x));
+    view.y = Math.min(h - m, Math.max(m - mh, view.y));
+  }
+  function fit(rect) {
+    if (!info) return;
+    const { w, h } = vpSize();
+    if (w < 10 || h < 10) return;
+    let rx = 0, ry = 0, rw = info.W, rh = info.H;
+    if (rect) { rx = rect.x0 * info.W; ry = rect.y0 * info.H; rw = (rect.x1 - rect.x0) * info.W; rh = (rect.y1 - rect.y0) * info.H; }
+    const pad = ROLE === 'player' || S.mirror ? 1 : 0.97;
+    const s = Math.min(w / rw, h / rh) * pad;
+    if (!rect) view.fitS = s;
+    view.s = s; view.x = (w - rw * s) / 2 - rx * s; view.y = (h - rh * s) / 2 - ry * s;
+    if (!rect) view.user = false;
+    applyView();
+  }
+  function zoomAt(cx, cy, ns) {
+    const min = view.fitS * 0.5, max = Math.max(view.fitS * 10, 1.5);
+    ns = Math.min(max, Math.max(min, ns));
+    const k = ns / view.s;
+    view.x = cx - (cx - view.x) * k; view.y = cy - (cy - view.y) * k; view.s = ns; view.user = true;
+    clampView(); applyView();
+  }
+  function followRect() {
+    const { w, h } = vpSize();
+    const x0 = Math.max(0, -view.x / view.s / info.W), y0 = Math.max(0, -view.y / view.s / info.H);
+    const x1 = Math.min(1, (w - view.x) / view.s / info.W), y1 = Math.min(1, (h - view.y) / view.s / info.H);
+    return { x0, y0, x1, y1 };
+  }
+  const LOCKK = 'mapforge.viewlock';
+  function setViewLock(v, quiet) {
+    view.lock = !!v; document.body.classList.toggle('viewlocked', view.lock);
+    for (const id of ['btnLock', 'tvLock']) { const b = $(id); if (b) { b.setAttribute('aria-pressed', String(view.lock)); b.textContent = view.lock ? '🔒 View locked' : '🔓 Lock view'; } }
+    try { localStorage.setItem(LOCKK, view.lock ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (!quiet) toast(view.lock ? 'View locked – pan & zoom frozen' : 'View unlocked');
+  }
+  function viewChanged() { applyView(); if (ROLE === 'dm' && S.follow) publish(); }
+  function toCell(clientX, clientY) {
+    const r = vp.getBoundingClientRect();
+    return [(clientX - r.left - view.x) / view.s / info.cp, (clientY - r.top - view.y) / view.s / info.cp];
+  }
+
+  /* ------------------------------------------------------------ map load */
+  let loadSeq = 0;
+  function loadMap(type, size, seed, opts) {
+    opts = opts || {};
+    const mySeq = ++loadSeq;
+    $('loading').classList.add('on');
+    setTimeout(() => {
+      if (mySeq !== loadSeq) return;
+      map = DM.generate(type, size, seed);
+      S.type = type; S.size = size; S.seed = map.seed; curKey = keyOf(type, size, map.seed);
+      info = DM.render(map, { main: cMain, grid: cGrid });
+      layoutStage();
+      S.fog = DM.Fog.create(map); S.tokens = []; S.sel = null;
+      let rec = null;
+      if (ROLE === 'dm') {
+        rec = dbGet().maps[curKey] || null;
+        if (rec) { S.tokens = rec.tokens || []; S.fog.on = !!(rec.fog && rec.fog.on); if (rec.fog) DM.Fog.decode(S.fog, rec.fog.rle); }
+      }
+      ext('onMapLoad', { map, info, rec, role: ROLE });
+      drawFog(); renderTokens(); fit();
+      $('loading').classList.remove('on');
+      updateUI(); saveSettings();
+      try { history.replaceState(null, '', `#t=${type}&s=${size}&seed=${encodeURIComponent(map.seed)}`); } catch (e) { /* file:// */ }
+      publish(true);
+      if (opts.done) opts.done();
+    }, 30);
+  }
+  function layoutStage() {
+    const W = info.W, H = info.H;
+    stage.style.width = W + 'px'; stage.style.height = H + 'px';
+    for (const c of [cMain, cGrid, cFog]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+    cGrid.style.display = S.grid ? 'block' : 'none';
+  }
+  function drawFog() {
+    if (!S.fog || !info) return;
+    cFog.style.display = S.fog.on ? 'block' : 'none';
+    if (S.fog.on) DM.Fog.draw(cFog, S.fog);
+  }
+  let fogRaf = 0;
+  function fogDirty() { if (fogRaf) return; fogRaf = requestAnimationFrame(() => { fogRaf = 0; DM.Fog.draw(cFog, S.fog); }); }
+
+  /* ------------------------------------------------------------ tokens */
+  const els = new Map();
+  function tokenById(id) { return S.tokens.find((t) => t.id === id); }
+  function renderTokens() {
+    if (!info) return;
+    const cp = info.cp, seen = new Set();
+    S.tokens.forEach((t, i) => {
+      seen.add(t.id);
+      const cells = DM.sizeCells(t.size);
+      let el = els.get(t.id);
+      if (!el) {
+        el = document.createElement('div'); el.className = 'tok'; el.dataset.id = t.id;
+        el.appendChild(document.createElement('canvas'));
+        const lb = document.createElement('div'); lb.className = 'tlabel'; el.appendChild(lb);
+        tokLayer.appendChild(el); els.set(t.id, el);
+      }
+      const num = DM.tokenNum(S.tokens, t), title = DM.tokenTitle(S.tokens, t);
+      const sig = [t.color, t.icon, t.label, t.size, num, t.hidden ? 1 : 0, t.kind, t.name, cp].join('|');
+      if (el._sig !== sig) {
+        el._sig = sig;
+        const c = el.firstChild, px = Math.max(64, Math.round(cells * cp * 2));
+        c.width = c.height = px;
+        const x = c.getContext('2d'); x.clearRect(0, 0, px, px);
+        DM.drawToken(x, t, 0, 0, px, { num, dmHidden: !!t.hidden });
+        el.lastChild.textContent = title;
+        el.lastChild.style.fontSize = Math.round(cp * 0.46) + 'px';
+      }
+      el.style.left = t.x * cp + 'px'; el.style.top = t.y * cp + 'px';
+      el.style.width = el.style.height = cells * cp + 'px';
+      el.style.zIndex = String(10 + (6 - Math.round(cells)) * 2 + (S.sel === t.id ? 30 : 0));
+      el.classList.toggle('hid', !!t.hidden);
+      el.classList.toggle('sel', S.sel === t.id && !pv());
+    });
+    for (const [id, el] of els) if (!seen.has(id)) { el.remove(); els.delete(id); }
+    renderTokList(); renderTokBar();
+  }
+  function renderTokBar() {
+    const t = tokenById(S.sel), bar = $('tokBar');
+    if (!t || pv() || S.mirror) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const szName = (DM.TOKEN_SIZES.find((x) => x[0] === t.size) || [])[1] || t.size;
+    $('tokBarInfo').innerHTML = `<b></b> <span style="color:#a8997d"></span>`;
+    $('tokBarInfo').firstChild.textContent = DM.tokenTitle(S.tokens, t);
+    $('tokBarInfo').lastChild.textContent = ` ${t.cls ? t.cls + ' · ' : ''}${szName.split(' ')[0]}`;
+    $('tbHide').textContent = t.hidden ? 'Reveal' : 'Hide';
+    $('tbDup').style.display = t.kind === 'monster' ? '' : 'none';
+  }
+  function renderTokList() {
+    const ul = $('tokList'); if (!ul) return;
+    ul.innerHTML = '';
+    if (!S.tokens.length) { ul.innerHTML = '<li class="empty">No tokens yet – add a character or monster</li>'; return; }
+    for (const t of S.tokens) {
+      const li = document.createElement('li');
+      const c = document.createElement('canvas'); c.width = c.height = 72;
+      DM.drawToken(c.getContext('2d'), t, 0, 0, 72, { num: DM.tokenNum(S.tokens, t) });
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = DM.tokenTitle(S.tokens, t);
+      const sb = document.createElement('div'); sb.className = 'sb';
+      sb.textContent = `${t.kind === 'pc' ? 'Character' : 'Monster'}${t.cls ? ' · ' + t.cls : ''} · ${t.size}${t.hidden ? ' · hidden' : ''}`;
+      meta.append(nm, sb);
+      const eye = document.createElement('button'); eye.textContent = t.hidden ? '🙈' : '👁'; eye.title = t.hidden ? 'Reveal to players' : 'Hide from players'; eye.setAttribute('aria-label', eye.title);
+      eye.onclick = (e) => { e.stopPropagation(); t.hidden = !t.hidden; commit(); };
+      const rm = document.createElement('button'); rm.textContent = '✕'; rm.title = 'Remove'; rm.setAttribute('aria-label', 'Remove ' + nm.textContent);
+      rm.onclick = (e) => { e.stopPropagation(); removeToken(t.id); };
+      li.append(c, meta, eye, rm);
+      li.onclick = () => { S.sel = t.id; renderTokens(); };
+      ul.appendChild(li);
+    }
+  }
+  function commit() { saveMap(); renderTokens(); publish(); }
+  function removeToken(id) {
+    S.tokens = S.tokens.filter((t) => t.id !== id);
+    if (S.sel === id) S.sel = null;
+    commit();
+  }
+  function overlap(a, ac, b, bc) { return a.x < b.x + bc && a.x + ac > b.x && a.y < b.y + bc && a.y + ac > b.y; }
+  function placeToken(tok) {
+    const cells = DM.sizeCells(tok.size), foot = Math.max(1, Math.ceil(cells));
+    const { w, h, l, t } = vpSize();
+    const [cx0, cy0] = toCell(l + w / 2, t + h / 2);
+    const bx = Math.round(cx0 - foot / 2), by = Math.round(cy0 - foot / 2);
+    let best = null;
+    for (const gap of [1, 0]) {
+      for (let r = 0; r < 60 && !best; r++) {
+        for (let dy = -r; dy <= r && !best; dy++) for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = bx + dx, y = by + dy;
+          if (x < 0 || y < 0 || x + foot > map.w || y + foot > map.h) continue;
+          let ok = true;
+          for (let yy = 0; yy < foot && ok; yy++) for (let xx = 0; xx < foot; xx++) if (!DM.walkable(map, x + xx, y + yy)) { ok = false; break; }
+          if (!ok) continue;
+          if (S.tokens.some((o) => overlap({ x: x - gap, y: y - gap }, foot + gap * 2, o, Math.max(1, DM.sizeCells(o.size))))) continue;
+          best = { x, y }; break;
+        }
+      }
+      if (best) break;
+    }
+    tok.x = best ? best.x : Math.max(0, Math.min(map.w - foot, bx)); tok.y = best ? best.y : Math.max(0, Math.min(map.h - foot, by));
+  }
+  function addToken(spec) {
+    const tok = Object.assign({ id: uid(), hidden: false, label: '', icon: '', cls: '' }, spec);
+    if (tok.kind === 'monster') tok.seq = DM.nextSeq(S.tokens, tok.name);
+    placeToken(tok);
+    S.tokens.push(tok);
+    revealAround(tok);
+    return tok;
+  }
+  function revealAround(t) {
+    if (!S.fog || !S.fog.on || !S.autoReveal || t.kind !== 'pc' || t.hidden) return;
+    const c = DM.sizeCells(t.size);
+    if (DM.Fog.paint(S.fog, t.x + c / 2, t.y + c / 2, 6 + c / 2, true)) fogDirty();
+  }
+  const snapV = (v, step) => Math.round(v / step) * step;
+  function footWalkable(x, y, cells) {
+    const f = Math.max(1, Math.ceil(cells)), x0 = Math.floor(x), y0 = Math.floor(y);
+    for (let yy = 0; yy < f; yy++) for (let xx = 0; xx < f; xx++) if (!DM.walkable(map, x0 + xx, y0 + yy)) return false;
+    return true;
+  }
+
+  /* ------------------------------------------------------------ fog UI */
+  function fogEnable(on) {
+    S.fog.on = on;
+    if (on && DM.Fog.count(S.fog) === 0) {
+      const up = map.objs.find((o) => o.t === 'stairs' && o.kind === 'up');
+      const pc = S.tokens.find((t) => t.kind === 'pc');
+      if (pc) revealAround(pc);
+      else if (up) DM.Fog.paint(S.fog, up.x + 0.5, up.y + 0.5, 5.5, true);
+      else {
+        for (let r = 0; r < 20; r++) { const x = (map.w >> 1) + r, y = map.h >> 1; if (DM.walkable(map, x, y)) { DM.Fog.paint(S.fog, x, y, 5.5, true); break; } }
+      }
+      for (const t of S.tokens) revealAround(t);
+    }
+    drawFog(); saveMap(); updateUI(); publish();
+  }
+  const brushRadius = () => (S.brushSize === 1 ? 0.7 : S.brushSize * 0.85);
+  const brushActive = () => S.fog && S.fog.on && S.brush !== 'off' && !pv();
+  function paintAtPtr(p) {
+    const [cx, cy] = toCell(p.x, p.y);
+    let changed = 0;
+    const px = p.lcx === undefined ? cx : p.lcx, py = p.lcy === undefined ? cy : p.lcy;
+    const dist = Math.hypot(cx - px, cy - py), steps = Math.max(1, Math.ceil(dist / 0.4));
+    for (let i = 1; i <= steps; i++) changed += DM.Fog.paint(S.fog, px + ((cx - px) * i) / steps, py + ((cy - py) * i) / steps, brushRadius(), S.brush === 'reveal');
+    p.lcx = cx; p.lcy = cy;
+    if (changed) { fogDirty(); publish(); }
+  }
+
+  /* ------------------------------------------------------------ pointers */
+  const ptrs = new Map();
+  let pinch = null, lastTap = { t: 0, x: 0, y: 0 };
+  vp.addEventListener('pointerdown', (e) => {
+    if (ROLE === 'player') { goFullscreen(); return; }
+    if (e.target.closest('#tokBar,#toast')) return;
+    if (!info) return;
+    try { vp.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), type: 'pan', moved: false };
+    ptrs.set(e.pointerId, p);
+    const r = vp.getBoundingClientRect();
+    if (S.mirror && ![...ptrs.values()].some((q) => q !== p && q.type === 'peek') && e.clientY > r.bottom - PEEK_H) {
+      p.type = 'peek'; S.peek = true; updateModeClasses(); return;
+    }
+    const tokEl = e.target.closest && e.target.closest('.tok');
+    const tok = tokEl && tokenById(tokEl.dataset.id);
+    const claim = !pv() && ptrs.size === 1 ? extAny('onPointerDown', p, e) : null;
+    if (claim) { p.type = 'ext'; p.ext = claim; }
+    else if (tok && !(pv() && tok.hidden)) {
+      const [cx, cy] = toCell(e.clientX, e.clientY);
+      p.type = 'token'; p.tok = tok; p.gx = cx - tok.x; p.gy = cy - tok.y; p.ox = tok.x; p.oy = tok.y;
+      tokEl.classList.add('dragging');
+    } else if (brushActive() && ![...ptrs.values()].some((q) => q !== p && q.type === 'pan')) {
+      p.type = 'brush'; paintAtPtr(p);
+    }
+    const pans = [...ptrs.values()].filter((q) => q.type === 'pan');
+    if (pans.length === 2) startPinch(pans);
+  });
+  function startPinch(pans) {
+    const [a, b] = pans;
+    pinch = { a, b, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, s0: view.s, x0: view.x, y0: view.y };
+    a.moved = b.moved = true;
+  }
+  vp.addEventListener('pointermove', (e) => {
+    const p = ptrs.get(e.pointerId); if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (!p.moved && Math.hypot(p.x - p.sx, p.y - p.sy) > 7) p.moved = true;
+    if (p.type === 'token') {
+      if (!p.moved) return;
+      const t = p.tok, cells = DM.sizeCells(t.size), step = cells < 1 ? 0.5 : 1;
+      const [cx, cy] = toCell(e.clientX, e.clientY);
+      const nx = Math.max(0, Math.min(map.w - cells, snapV(cx - p.gx, step)));
+      const ny = Math.max(0, Math.min(map.h - cells, snapV(cy - p.gy, step)));
+      // only walkable footprints (DM.walkable); if the exact cell is blocked, slide along one axis
+      const to = [[nx, ny], [nx, t.y], [t.x, ny]].find(([x, y]) => footWalkable(x, y, cells));
+      if (to && (to[0] !== t.x || to[1] !== t.y)) {
+        t.x = to[0]; t.y = to[1];
+        const el = els.get(t.id); el.style.left = t.x * info.cp + 'px'; el.style.top = t.y * info.cp + 'px';
+        publish();
+      }
+    } else if (p.type === 'brush') paintAtPtr(p);
+    else if (p.type === 'ext') p.ext.onPointerMove && p.ext.onPointerMove(p, e);
+    else if (p.type === 'pan' && !view.lock) {
+      if (pinch && ptrs.has(pinch.a.id) && ptrs.has(pinch.b.id) && (p === pinch.a || p === pinch.b)) {
+        const { a, b } = pinch, d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        const r = vp.getBoundingClientRect();
+        const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+        const min = view.fitS * 0.5, max = Math.max(view.fitS * 10, 1.5);
+        const ns = Math.min(max, Math.max(min, pinch.s0 * (d / pinch.d0)));
+        const k = ns / pinch.s0, ox = pinch.mx - r.left, oy = pinch.my - r.top;
+        view.s = ns; view.x = mx - (ox - pinch.x0) * k; view.y = my - (oy - pinch.y0) * k; view.user = true;
+        clampView(); viewChanged();
+      } else if (!pinch) {
+        view.x += p.x - p.lx; view.y += p.y - p.ly; view.user = true; clampView(); viewChanged();
+      }
+    }
+    p.lx = p.x; p.ly = p.y;
+  });
+  function endPtr(e) {
+    const p = ptrs.get(e.pointerId); if (!p) return;
+    ptrs.delete(e.pointerId);
+    if (pinch && (p === pinch.a || p === pinch.b)) pinch = null;
+    const quick = performance.now() - p.t < 400;
+    if (p.type === 'peek') { S.peek = false; updateModeClasses(); }
+    else if (p.type === 'token') {
+      const el = els.get(p.tok.id); if (el) el.classList.remove('dragging');
+      if (!p.moved) {
+        if (S.mirror && S.peek) { p.tok.hidden = !p.tok.hidden; commit(); toast(p.tok.hidden ? 'Hidden from players' : 'Revealed to players'); }
+        else if (!pv()) { S.sel = S.sel === p.tok.id ? null : p.tok.id; renderTokens(); }
+      } else { revealAround(p.tok); commit(); }
+    } else if (p.type === 'brush') saveMap();
+    else if (p.type === 'ext') { if (p.ext.onPointerUp) p.ext.onPointerUp(p, e); }
+    else if (p.type === 'pan' && !p.moved && quick && e.type === 'pointerup') {
+      const now = performance.now();
+      if (!S.mirror && !pv() && extAny('onTap', p, e)) lastTap.t = 0;
+      else if (now - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 30) {
+        const r = vp.getBoundingClientRect();
+        if (view.lock) { toast('View is locked'); }
+        else { if (view.s < view.fitS * 1.8) zoomAt(p.x - r.left, p.y - r.top, view.fitS * 3.2); else fit(); viewChanged(); }
+        lastTap.t = 0;
+      } else {
+        lastTap = { t: now, x: p.x, y: p.y };
+        if (S.mirror) showTvBar(); else if (S.sel) { S.sel = null; renderTokens(); }
+      }
+    }
+  }
+  vp.addEventListener('pointerup', endPtr);
+  vp.addEventListener('pointercancel', endPtr);
+  vp.addEventListener('wheel', (e) => {
+    if (ROLE === 'player' || !info) return;
+    e.preventDefault();
+    if (view.lock) return;
+    const r = vp.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, view.s * Math.exp(-e.deltaY * 0.0015)); viewChanged();
+  }, { passive: false });
+  vp.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  /* ------------------------------------------------------------ mirror / fullscreen / wake lock */
+  let wl = null;
+  async function wakeLock() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wl = await navigator.wakeLock.request('screen'); } catch (e) { /* unsupported / denied */ } }
+  function wakeRelease() { try { if (wl) wl.release(); } catch (e) { /* ignore */ } wl = null; }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (S.mirror || ROLE === 'player' || DM.Sync.count() > 0)) wakeLock(); });
+  function goFullscreen() {
+    const el = document.documentElement;
+    const f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (f && !document.fullscreenElement) {
+      try {
+        const r = f.call(el, { navigationUI: 'hide' });
+        if (r && r.then) r.then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* ignore */ } }).catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    wakeLock();
+    $('fsHint').style.display = 'none';
+  }
+  let tvBarT = 0;
+  function showTvBar() {
+    $('tvbar').hidden = false; $('tvSeed').textContent = `${TYPE_NAMES[S.type]} · ${S.seed}`;
+    clearTimeout(tvBarT); tvBarT = setTimeout(() => { $('tvbar').hidden = true; }, 6000);
+  }
+  function enterMirror() {
+    S.mirror = true; S.peek = false; S.sel = null;
+    updateModeClasses(); goFullscreen();
+    setTimeout(() => { fit(); }, 120);
+    toast('Player view · hold the bottom edge to peek at DM info · tap for controls', 3200);
+    updateUI();
+  }
+  function exitMirror() {
+    S.mirror = false; S.peek = false; $('tvbar').hidden = true;
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) { /* ignore */ }
+    try { screen.orientation.unlock(); } catch (e) { /* ignore */ }
+    if (DM.Sync.count() === 0) wakeRelease();
+    updateModeClasses(); setTimeout(() => fit(), 120); updateUI();
+  }
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.mirror && S.fsWas) exitMirror(); S.fsWas = !!document.fullscreenElement; });
+  g.addEventListener('resize', () => { if (!info) return; if (ROLE === 'player') fit(lastFollow); else if (!view.user) fit(); else { clampView(); applyView(); } });
+  g.addEventListener('orientationchange', () => setTimeout(() => g.dispatchEvent(new Event('resize')), 250));
+
+  /* ------------------------------------------------------------ sync */
+  let pubT = 0;
+  function buildState() {
+    const st = {
+      k: 'state', v: 1, type: S.type, size: S.size, seed: S.seed, grid: S.grid, names: S.names, tokens: S.tokens,
+      fog: { on: !!(S.fog && S.fog.on), rle: S.fog ? DM.Fog.encode(S.fog) : '' }, follow: S.follow && info ? followRect() : null,
+    };
+    ext('onBuildState', st);
+    return st;
+  }
+  function publish(now) {
+    if (ROLE !== 'dm' || !map) return;
+    clearTimeout(pubT);
+    pubT = setTimeout(() => DM.Sync.send(buildState()), now ? 0 : 35);
+  }
+  function applyRemote(m) {
+    if (m.k !== 'state') return;
+    document.body.classList.remove('no-state');
+    S.grid = m.grid; S.names = m.names; cGrid.style.display = S.grid ? 'block' : 'none';
+    document.body.classList.toggle('nonames', !S.names);
+    const key = keyOf(m.type, m.size, m.seed);
+    const finish = () => {
+      S.tokens = m.tokens || [];
+      S.fog.on = m.fog.on; DM.Fog.decode(S.fog, m.fog.rle);
+      drawFog(); renderTokens(); ext('onRemoteState', m);
+      lastFollow = m.follow; fit(m.follow);
+    };
+    if (key !== curKey || !map) {
+      $('loading').classList.add('on');
+      setTimeout(() => {
+        map = DM.generate(m.type, m.size, m.seed); curKey = key; S.type = m.type; S.size = m.size; S.seed = map.seed;
+        info = DM.render(map, { main: cMain, grid: cGrid }); layoutStage();
+        S.fog = DM.Fog.create(map); els.forEach((el) => el.remove()); els.clear();
+        ext('onMapLoad', { map, info, rec: null, role: ROLE });
+        cGrid.style.display = S.grid ? 'block' : 'none';
+        finish(); $('loading').classList.remove('on');
+        if (pending) { const p = pending; pending = null; applyRemote(p); }
+      }, 20);
+    } else if (!$('loading').classList.contains('on')) finish();
+    else pending = m;
+  }
+  let pending = null;
+
+  /* ------------------------------------------------------------ export */
+  function exportPNG() {
+    if (!info) return;
+    const c = document.createElement('canvas'); c.width = info.W; c.height = info.H;
+    const x = c.getContext('2d'); x.drawImage(cMain, 0, 0);
+    if (S.grid) x.drawImage(cGrid, 0, 0);
+    ext('onExport', x, info);
+    for (const t of S.tokens) {
+      if (t.hidden) continue;
+      const f = DM.sizeCells(t.size) * info.cp;
+      DM.drawToken(x, t, t.x * info.cp, t.y * info.cp, f, { num: DM.tokenNum(S.tokens, t), label: S.names, title: DM.tokenTitle(S.tokens, t), cp: info.cp });
+    }
+    if (S.fog && S.fog.on) x.drawImage(cFog, 0, 0, info.W, info.H);
+    const name = `dnd-${S.type}-${S.size}-${S.seed}.png`;
+    c.toBlob(async (blob) => {
+      if (!blob) { toast('Could not create PNG'); return; }
+      const file = new File([blob], name, { type: 'image/png' });
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+      if (ios && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Saved ' + name + ' (what players see: no hidden tokens)', 3500);
+    }, 'image/png');
+  }
+
+  /* ------------------------------------------------------------ token sheet */
+  const sheet = { kind: 'pc', color: DM.COLORS[0], icon: '', size: 'medium', initEdited: false, monPick: null };
+  function sampleToken() {
+    const name = sheet.kind === 'pc' ? $('pcName').value.trim() || 'Hero' : $('moName').value.trim() || 'Monster';
+    return { kind: sheet.kind === 'pc' ? 'pc' : 'monster', name, cls: sheet.kind === 'pc' ? $('pcClass').value.trim() : '', color: sheet.color, icon: sheet.icon, label: $('tkInit').value.trim(), size: sheet.size, hidden: false };
+  }
+  function drawPreview() {
+    const c = $('prev'), x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
+    const t = sampleToken();
+    DM.drawToken(x, t, 8, 8, 176, {});
+    $('initWrap').style.display = sheet.icon ? 'none' : '';
+  }
+  function buildSwatches() {
+    const box = $('swatches'); box.innerHTML = '';
+    DM.COLORS.forEach((col) => {
+      const b = document.createElement('button'); b.className = 'swatch'; b.style.background = col; b.setAttribute('aria-label', 'Color ' + col);
+      b.setAttribute('aria-pressed', String(sheet.color === col));
+      b.onclick = () => { sheet.color = col; buildSwatches(); drawPreview(); };
+      box.appendChild(b);
+    });
+  }
+  function buildFaces() {
+    const box = $('faces'); box.innerHTML = '';
+    const mk = (key, label) => {
+      const b = document.createElement('button'); b.className = 'face'; b.setAttribute('aria-pressed', String(sheet.icon === key)); b.title = label;
+      if (key) {
+        const c = document.createElement('canvas'); c.width = c.height = 60; const x = c.getContext('2d');
+        x.scale(60 / 24, 60 / 24); x.fillStyle = '#eadfc8'; x.fill(new Path2D(DM.ICONS[key]), 'evenodd'); b.appendChild(c);
+      } else { b.textContent = 'Abc'; b.style.fontWeight = '700'; }
+      b.onclick = () => { sheet.icon = key; buildFaces(); drawPreview(); };
+      box.appendChild(b);
+    };
+    mk('', 'Initials'); Object.keys(DM.ICONS).forEach((k) => mk(k, k));
+  }
+  function buildMonsterList() {
+    const q = $('moSearch').value.trim().toLowerCase(), box = $('moList'); box.innerHTML = '';
+    DM.MONSTERS.filter((m) => !q || m.name.toLowerCase().includes(q) || m.group.includes(q) || m.size.includes(q)).forEach((m) => {
+      const b = document.createElement('button'); b.setAttribute('role', 'option'); b.setAttribute('aria-pressed', String(sheet.monPick === m.name));
+      b.innerHTML = '<span class="l"><span class="dot"></span><span class="n"></span></span><span class="sz"></span>';
+      b.querySelector('.dot').style.background = m.color; b.querySelector('.n').textContent = m.name; b.querySelector('.sz').textContent = m.size;
+      b.onclick = () => {
+        sheet.monPick = m.name; $('moName').value = m.name; sheet.color = m.color; sheet.icon = m.icon; sheet.size = m.size; $('tkSize').value = m.size;
+        sheet.initEdited = false; $('tkInit').value = DM.initials(m.name);
+        buildMonsterList(); buildSwatches(); buildFaces(); drawPreview();
+        const sel = $('moList').querySelector('[aria-pressed=true]'); if (sel) sel.scrollIntoView({ block: 'nearest' });
+      };
+      box.appendChild(b);
+    });
+    if (!box.children.length) box.innerHTML = '<div class="note" style="padding:10px">No match – type a custom name below.</div>';
+  }
+  function openSheet(kind) {
+    sheet.kind = kind; sheet.icon = ''; sheet.size = 'medium'; sheet.initEdited = false; sheet.monPick = null;
+    $('sheet').hidden = false;
+    $('sheetTitle').textContent = kind === 'pc' ? 'New character token' : 'New monster token';
+    $('fPc').hidden = kind !== 'pc'; $('fMon').hidden = kind !== 'monster';
+    $('sheetOk').textContent = 'Add token';
+    if (kind === 'pc') {
+      const used = new Set(S.tokens.filter((t) => t.kind === 'pc').map((t) => t.color));
+      sheet.color = DM.COLORS.find((c) => !used.has(c)) || DM.COLORS[0];
+      $('pcName').value = ''; $('pcClass').value = ''; $('tkInit').value = '';
+    } else {
+      $('moSearch').value = ''; $('moName').value = ''; $('moCount').value = '1'; $('moHidden').checked = false;
+      sheet.color = '#b03a2e'; $('tkInit').value = '';
+      buildMonsterList();
+      const gob = [...$('moList').querySelectorAll('button')].find((b) => b.querySelector('.n').textContent === 'Goblin');
+      if (gob) gob.click();
+    }
+    $('tkSize').value = sheet.size;
+    buildSwatches(); buildFaces(); drawPreview();
+  }
+  function closeSheet() { $('sheet').hidden = true; }
+  function submitSheet() {
+    const t = sampleToken();
+    if (sheet.kind === 'pc') {
+      t.name = $('pcName').value.trim() || `Hero ${S.tokens.filter((x) => x.kind === 'pc').length + 1}`;
+      addToken(Object.assign(t, { kind: 'pc', label: sheet.icon ? '' : $('tkInit').value.trim() || DM.initials(t.name) }));
+    } else {
+      const name = $('moName').value.trim() || 'Monster', n = parseInt($('moCount').value, 10) || 1;
+      for (let i = 0; i < n; i++) addToken(Object.assign({}, t, { kind: 'monster', name, hidden: $('moHidden').checked, label: sheet.icon ? '' : $('tkInit').value.trim() || DM.initials(name) }));
+    }
+    closeSheet(); commit();
+    toast('Token added. Drag it on the map; it snaps to the grid.');
+  }
+
+  /* ------------------------------------------------------------ panel / UI wiring */
+  function setPressed(root, attr, val) { root.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val)))); }
+  function updateUI() {
+    setPressed($('segType'), 'type', S.type); setPressed($('segSize'), 'size', S.size);
+    if (document.activeElement !== $('seed')) $('seed').value = S.seed;
+    $('stats').textContent = map ? `${map.w}×${map.h} squares · ${map.stats}` : '';
+    $('btnGrid').setAttribute('aria-pressed', String(S.grid)); $('btnNames').setAttribute('aria-pressed', String(S.names));
+    $('btnFog').setAttribute('aria-pressed', String(!!(S.fog && S.fog.on)));
+    setPressed($('segBrush'), 'brush', S.brush); setPressed($('segBrushSize'), 'bs', S.brushSize);
+    $('chkAutoReveal').checked = S.autoReveal; $('chkFollow').checked = S.follow;
+    $('tvBrush').textContent = 'Brush (peek): ' + S.brush;
+    const n = DM.Sync.count();
+    $('btnCast').textContent = n ? '⏹ Stop casting' : '📡 Cast to TV';
+    let msg;
+    if (n) msg = `● Player view is live on ${n} screen${n > 1 ? 's' : ''}. This phone stays your DM view.`;
+    else if (location.protocol === 'file:') msg = 'Casting needs the hosted (https) version of the app.';
+    else if (!DM.Sync.castSupported) msg = 'Casting isn’t supported in this browser. Use Mirror mode, or open a Player window on an extended display.';
+    else msg = DM.Sync.castAvailable ? 'Display found. Tap Cast to put the player view on it.' : 'Looks for wired/extended displays & Cast devices. Tap Cast to choose one.';
+    $('castStatus').textContent = msg;
+  }
+  function newSeedMap() { loadMap(S.type, S.size, DM.randomSeed()); }
+  function bind() {
+    $('segType').onclick = (e) => { const b = e.target.closest('button'); if (b) loadMap(b.dataset.type, S.size, S.seed); };
+    $('segSize').onclick = (e) => { const b = e.target.closest('button'); if (b) loadMap(S.type, b.dataset.size, S.seed); };
+    $('btnNew').onclick = newSeedMap; $('tvNew').onclick = () => { newSeedMap(); showTvBar(); };
+    const loadSeed = () => { const s = DM.normSeed($('seed').value); if (s) { $('seed').blur(); loadMap(S.type, S.size, s); } else toast('Type a seed first'); };
+    $('btnLoad').onclick = loadSeed; $('seed').onkeydown = (e) => { if (e.key === 'Enter') loadSeed(); };
+    $('seed').oninput = () => { const i = $('seed'), p = i.selectionStart; i.value = i.value.toUpperCase(); try { i.setSelectionRange(p, p); } catch (e) { /* ignore */ } };
+    $('saved').onchange = (e) => { const k = e.target.value; if (!k) return; const [t, s, seed] = k.split('|'); loadMap(t, s, seed); e.target.value = ''; };
+    const setGrid = (v) => { S.grid = v; cGrid.style.display = v ? 'block' : 'none'; saveSettings(); updateUI(); publish(); };
+    $('btnGrid').onclick = () => setGrid(!S.grid); $('tvGrid').onclick = () => { setGrid(!S.grid); showTvBar(); };
+    const setNames = (v) => { S.names = v; document.body.classList.toggle('nonames', !v); saveSettings(); updateUI(); publish(); };
+    $('btnNames').onclick = () => setNames(!S.names); $('tvNames').onclick = () => { setNames(!S.names); showTvBar(); };
+    $('btnSave').onclick = exportPNG; $('btnFit').onclick = () => { if (view.lock) return toast('View is locked – unlock to fit'); fit(); viewChanged(); };
+    $('btnLock').onclick = () => setViewLock(!view.lock); $('tvLock').onclick = () => { setViewLock(!view.lock); showTvBar(); };
+    $('btnAddPc').onclick = () => openSheet('pc'); $('btnAddMon').onclick = () => openSheet('monster');
+    $('sheetClose').onclick = closeSheet; $('sheetCancel').onclick = closeSheet; $('sheetOk').onclick = submitSheet;
+    $('sheet').onclick = (e) => { if (e.target === $('sheet')) closeSheet(); };
+    ['pcName', 'pcClass', 'moName', 'tkInit'].forEach((id) => { $(id).oninput = () => {
+      if (id === 'tkInit') sheet.initEdited = true;
+      if ((id === 'pcName' || id === 'moName') && !sheet.initEdited) $('tkInit').value = $(id).value.trim() ? DM.initials($(id).value) : '';
+      if (id === 'moName') { sheet.monPick = null; buildMonsterList(); }
+      drawPreview();
+    }; });
+    $('moSearch').oninput = buildMonsterList;
+    $('tkSize').innerHTML = DM.TOKEN_SIZES.map((s) => `<option value="${s[0]}">${s[1]}</option>`).join('');
+    $('tkSize').onchange = () => { sheet.size = $('tkSize').value; drawPreview(); };
+    $('moCount').innerHTML = [1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option>${n}</option>`).join('');
+    $('classList').innerHTML = DM.CLASSES.map((c) => `<option value="${c}">`).join('');
+    // token bar
+    $('tbHide').onclick = () => { const t = tokenById(S.sel); if (t) { t.hidden = !t.hidden; commit(); } };
+    $('tbRemove').onclick = () => { if (S.sel) removeToken(S.sel); };
+    $('tbDone').onclick = () => { S.sel = null; renderTokens(); };
+    $('tbDup').onclick = () => { const t = tokenById(S.sel); if (!t) return; const c = addToken(Object.assign({}, t, { id: undefined })); S.sel = c.id; commit(); };
+    // fog
+    $('btnFog').onclick = () => fogEnable(!S.fog.on);
+    $('btnRevealAll').onclick = () => { DM.Fog.fill(S.fog, 1); if (!S.fog.on) S.fog.on = true; drawFog(); saveMap(); updateUI(); publish(); };
+    $('btnHideAll').onclick = () => { DM.Fog.fill(S.fog, 0); S.fog.on = true; for (const t of S.tokens) revealAround(t); drawFog(); saveMap(); updateUI(); publish(); };
+    $('segBrush').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.brush = b.dataset.brush; if (S.brush !== 'off' && !S.fog.on) fogEnable(true); updateUI(); };
+    $('tvBrush').onclick = () => { S.brush = { off: 'reveal', reveal: 'hide', hide: 'off' }[S.brush]; if (S.brush !== 'off' && !S.fog.on) fogEnable(true); updateUI(); showTvBar(); };
+    $('segBrushSize').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.brushSize = parseInt(b.dataset.bs, 10); updateUI(); } };
+    $('chkAutoReveal').onchange = (e) => { S.autoReveal = e.target.checked; saveSettings(); };
+    // second screen
+    $('btnCast').onclick = () => {
+      if (DM.Sync.count()) { DM.Sync.stopCast(); toast('Casting stopped'); updateUI(); return; }
+      if (location.protocol === 'file:' || !DM.Sync.castSupported) { toast('Casting needs Chrome over https (the hosted link). Try Mirror mode instead.', 4200); return; }
+      DM.Sync.startCast().then(() => { toast('Player view sent to the TV'); publish(true); }).catch((err) => {
+        toast(err && err.name === 'NotFoundError' ? 'No TV or display found. Use Mirror mode if your phone just mirrors.' : err && err.name === 'AbortError' ? 'Cast cancelled' : 'Could not start casting', 4200);
+      });
+    };
+    $('btnPlayerWin').onclick = () => {
+      const u = new URL(location.href); u.hash = ''; u.search = '?view=player';
+      const w = g.open(u.toString(), 'mapforge-player', 'popup,width=1280,height=720');
+      if (!w) toast('Pop-up blocked – allow pop-ups to open the player window'); else setTimeout(() => publish(true), 1200);
+    };
+    $('chkFollow').onchange = (e) => { S.follow = e.target.checked; publish(true); };
+    $('btnMirror').onclick = enterMirror; $('btnMirror2').onclick = enterMirror; $('tvExit').onclick = exitMirror;
+    $('panelToggle').onclick = () => { const p = $('panel'), c = p.classList.toggle('collapsed'); $('panelToggle').setAttribute('aria-expanded', String(!c)); setTimeout(() => { if (!view.user) fit(); }, 50); };
+    $('tvbar').addEventListener('pointerdown', () => showTvBar());
+    g.addEventListener('keydown', (e) => {
+      if (/INPUT|SELECT|TEXTAREA/.test((e.target.tagName || ''))) return;
+      if (extAny('onKey', e)) return;
+      if (e.key === 'n') newSeedMap(); else if (e.key === 'g') $('btnGrid').click(); else if (e.key === 'm') (S.mirror ? exitMirror() : enterMirror());
+      else if (e.key === 'f') { fit(); viewChanged(); } else if (e.key === 'Escape') { if (!$('sheet').hidden) closeSheet(); else if (S.mirror) exitMirror(); else { S.sel = null; renderTokens(); } }
+      else if (e.key === ' ' && S.mirror) { S.peek = !S.peek; updateModeClasses(); e.preventDefault(); }
+    });
+    // PWA install
+    let deferred = null;
+    g.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; $('btnInstall').hidden = false; });
+    $('btnInstall').onclick = async () => { if (!deferred) return; deferred.prompt(); try { await deferred.userChoice; } catch (e) { /* ignore */ } deferred = null; $('btnInstall').hidden = true; };
+    g.addEventListener('appinstalled', () => { $('btnInstall').hidden = true; });
+    DM.Sync.on('status', () => { updateUI(); if (DM.Sync.count()) wakeLock(); });
+    DM.Sync.on('hello', () => publish(true));
+  }
+
+  /* ------------------------------------------------------------ boot */
+  function boot() {
+    ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit });
+    if (ROLE === 'player') {
+      DM.Sync.on('message', applyRemote);
+      DM.Sync.initPlayer();
+      wakeLock();
+      if (!DM.Sync.isReceiver) $('fsHint').style.display = '';
+      else $('fsHint').style.display = 'none';
+      return;
+    }
+    bind();
+    DM.Sync.initDM();
+    let lk = null; try { lk = localStorage.getItem(LOCKK); } catch (e) { /* ignore */ }
+    setViewLock(lk === '1', true);
+    const db = dbGet(); const st = db.settings || {};
+    if (st.grid === false) S.grid = false; if (st.names === false) S.names = false; if (st.autoReveal === false) S.autoReveal = false;
+    document.body.classList.toggle('nonames', !S.names);
+    const h = new URLSearchParams(location.hash.slice(1));
+    let type = DM.TYPES[h.get('t')] ? h.get('t') : DM.TYPES[st.type] ? st.type : 'dungeon';
+    let size = DM.SIZES[h.get('s')] ? h.get('s') : DM.SIZES[st.size] ? st.size : 'medium';
+    let seed = h.get('seed') || '';
+    if (!seed) seed = DM.randomSeed();
+    fillSaved();
+    loadMap(type, size, seed);
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+  }
+  g.__mf = { S, view, get map() { return map; }, get info() { return info; }, loadMap, addToken, commit, enterMirror, exitMirror, fit, applyRemote, buildState, fogEnable, tokenById, ext: EXT };
+  boot();
+})(window);
