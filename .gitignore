@@ -5,3 +5,4 @@ tools/node_modules/
 tools/bin/
 *.log
 .DS_Store
+screenshots-*/

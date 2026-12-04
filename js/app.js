@@ -264,6 +264,10 @@
       }
       if (best) break;
     }
+    if (!best) {
+      const spot = nearestFreeSpot(tok, [Math.max(0, Math.min(map.w - foot, bx)), Math.max(0, Math.min(map.h - foot, by))], foot, 1);
+      if (spot) best = { x: spot[0], y: spot[1] };
+    }
     tok.x = best ? best.x : Math.max(0, Math.min(map.w - foot, bx)); tok.y = best ? best.y : Math.max(0, Math.min(map.h - foot, by));
   }
   function addToken(spec) {
@@ -284,6 +288,46 @@
     const f = Math.max(1, Math.ceil(cells)), x0 = Math.floor(x), y0 = Math.floor(y);
     for (let yy = 0; yy < f; yy++) for (let xx = 0; xx < f; xx++) if (!DM.walkable(map, x0 + xx, y0 + yy)) return false;
     return true;
+  }
+  // ---- no stacking: footprints may touch edge to edge but never overlap ------------------------------
+  const EPS = 1e-6;
+  const tokFoot = (t) => Math.max(1, Math.ceil(DM.sizeCells(t.size)));
+  function tokHits(t, x, y, cells) {
+    for (const o of S.tokens) {
+      if (o === t || o.id === t.id) continue;
+      const of = tokFoot(o);
+      if (x < o.x + of - EPS && x + cells > o.x + EPS && y < o.y + of - EPS && y + cells > o.y + EPS) return true;
+    }
+    return false;
+  }
+  const tokFree = (t, x, y, cells) => footWalkable(x, y, cells) && !tokHits(t, x, y, cells);
+  // Nearest walkable, unoccupied top-left position (half-cell steps for tiny) to `want`, searching outward in rings.
+  function nearestFreeSpot(t, want, cells, step) {
+    const maxX = map.w - cells, maxY = map.h - cells, R = 12;
+    if (tokFree(t, want[0], want[1], cells) && want[0] <= maxX && want[1] <= maxY) return want;
+    const seen = new Set(), cands = [];
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+      const x = snapV(want[0] + i * step, step), y = snapV(want[1] + j * step, step);
+      const k = x + ',' + y;
+      if (seen.has(k) || x < 0 || y < 0 || x > maxX || y > maxY) continue;
+      seen.add(k);
+      if (tokFree(t, x, y, cells)) cands.push([Math.hypot(x - want[0], y - want[1]), y, x]);
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    return [cands[0][2], cands[0][1]];
+  }
+
+  // If the token ended up overlapping another token or on a non-walkable cell: back to where the drag started, else nearest free spot.
+  function settleToken(t) {
+    const cells = tokFoot(t);
+    if (tokFree(t, t.x, t.y, cells)) return;
+    if (t._ox != null && tokFree(t, t._ox, t._oy, cells)) { t.x = t._ox; t.y = t._oy; }
+    else {
+      const spot = nearestFreeSpot(t, [t.x, t.y], cells, DM.sizeCells(t.size) < 1 ? 0.5 : 1);
+      if (spot) { t.x = spot[0]; t.y = spot[1]; }
+    }
+    const el = els.get(t.id); if (el) { el.style.left = t.x * info.cp + 'px'; el.style.top = t.y * info.cp + 'px'; }
   }
 
   /* ------------------------------------------------------------ fog UI */
@@ -333,7 +377,7 @@
     if (claim) { p.type = 'ext'; p.ext = claim; }
     else if (tok && !(pv() && tok.hidden)) {
       const [cx, cy] = toCell(e.clientX, e.clientY);
-      p.type = 'token'; p.tok = tok; p.gx = cx - tok.x; p.gy = cy - tok.y; p.ox = tok.x; p.oy = tok.y;
+      p.type = 'token'; p.tok = tok; p.gx = cx - tok.x; p.gy = cy - tok.y; p.ox = tok.x; p.oy = tok.y; tok._ox = tok.x; tok._oy = tok.y;
       tokEl.classList.add('dragging');
     } else if (brushActive() && ![...ptrs.values()].some((q) => q !== p && q.type === 'pan')) {
       p.type = 'brush'; paintAtPtr(p);
@@ -356,8 +400,8 @@
       const [cx, cy] = toCell(e.clientX, e.clientY);
       const nx = Math.max(0, Math.min(map.w - cells, snapV(cx - p.gx, step)));
       const ny = Math.max(0, Math.min(map.h - cells, snapV(cy - p.gy, step)));
-      // only walkable footprints (DM.walkable); if the exact cell is blocked, slide along one axis
-      const to = [[nx, ny], [nx, t.y], [t.x, ny]].find(([x, y]) => footWalkable(x, y, cells));
+      // only walkable footprints (DM.walkable) and never over another token; if the exact cell is blocked, slide along one axis
+      const to = [[nx, ny], [nx, t.y], [t.x, ny]].find(([x, y]) => tokFree(t, x, y, cells));
       if (to && (to[0] !== t.x || to[1] !== t.y)) {
         t.x = to[0]; t.y = to[1];
         const el = els.get(t.id); el.style.left = t.x * info.cp + 'px'; el.style.top = t.y * info.cp + 'px';
@@ -392,7 +436,10 @@
       if (!p.moved) {
         if (S.mirror && S.peek) { p.tok.hidden = !p.tok.hidden; commit(); toast(p.tok.hidden ? 'Hidden from players' : 'Revealed to players'); }
         else if (!pv()) { S.sel = S.sel === p.tok.id ? null : p.tok.id; renderTokens(); }
-      } else { revealAround(p.tok); commit(); }
+      } else {
+        settleToken(p.tok); // safety net: never leave a token overlapping another / on an unwalkable cell
+        revealAround(p.tok); commit();
+      }
     } else if (p.type === 'brush') saveMap();
     else if (p.type === 'ext') { if (p.ext.onPointerUp) p.ext.onPointerUp(p, e); }
     else if (p.type === 'pan' && !p.moved && quick && e.type === 'pointerup') {

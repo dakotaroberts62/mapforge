@@ -85,29 +85,60 @@ Ancient Dragon|gargantuan|dragon;Kraken|gargantuan|monstrosity;Purple Worm|garga
     o = o || {};
     const d = f * 0.92, cx = x + f / 2, cy = y + f / 2, r = d / 2;
     c.save();
+    /* T5 rings (Decisions, Dec 4): PC smooth gold · NPC smooth silver · monster 12-spike dark iron + oxblood inner ring.
+       1.0× footprint; all radii are fractions of f (T5 §1.1). Selection stays CSS; badges unchanged. */
+    const mon = t.kind === 'monster', npc = t.kind === 'npc';
+    const col = t.color || (mon ? '#8a3a22' : '#2f6fd0');
+    const outerIn = r - f * 0.0644, lightOut = outerIn - f * 0.0092, lightIn = lightOut - Math.max(f * 0.0322, 1);
     // shadow
     c.fillStyle = 'rgba(0,0,0,.4)'; c.beginPath(); c.arc(cx + f * 0.04, cy + f * 0.06, r, 0, TAU); c.fill();
-    // body
-    const gr = c.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
-    gr.addColorStop(0, lighten(t.color, 0.35)); gr.addColorStop(1, t.color);
-    c.fillStyle = gr; c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.fill();
-    const mon = t.kind === 'monster';
-    // rings (dark outer + light/red inner so it reads on any terrain)
-    c.lineWidth = d * 0.07; c.strokeStyle = mon ? '#1a0b0b' : '#1a1410';
-    c.beginPath(); c.arc(cx, cy, r - d * 0.035, 0, TAU); c.stroke();
-    c.lineWidth = d * 0.035; c.strokeStyle = mon ? '#ff5a4a' : '#f6ecd0';
-    if (o.dmHidden) c.setLineDash([d * 0.1, d * 0.07]);
-    c.beginPath(); c.arc(cx, cy, r - d * 0.095, 0, TAU); c.stroke();
-    c.setLineDash([]);
+    // monster spikes: 12 teeth, tips 0.50 f, valleys 0.43 f, one tip at 12 o'clock
+    if (mon) {
+      const n = 12, rOut = f * 0.5, rIn = f * 0.43;
+      c.beginPath();
+      for (let i = 0; i < n * 2; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / n, rr = i % 2 ? rIn : rOut;
+        i ? c.lineTo(cx + rr * Math.cos(a), cy + rr * Math.sin(a)) : c.moveTo(cx + rr * Math.cos(a), cy + rr * Math.sin(a));
+      }
+      c.closePath();
+      const sg = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+      sg.addColorStop(0, '#7a6a5c'); sg.addColorStop(0.5, '#2e2723'); sg.addColorStop(1, '#4d413a');
+      c.fillStyle = sg; c.fill();
+      c.lineJoin = 'round'; c.lineWidth = Math.max(1, f * 0.018); c.strokeStyle = '#0a0705'; c.stroke();
+    }
+    // outer dark ring (filled annulus r → outerIn)
+    c.beginPath(); c.arc(cx, cy, r, 0, TAU); c.arc(cx, cy, outerIn, 0, TAU, true);
+    c.fillStyle = mon ? '#120b09' : '#14100c'; c.fill();
+    // inner metal ring (filled annulus lightOut → lightIn), NW→SE gradient
+    const band = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    if (mon) { band.addColorStop(0, '#d0603e'); band.addColorStop(0.5, '#6e2416'); band.addColorStop(1, '#a8402a'); }
+    else if (npc) { band.addColorStop(0, '#eef1f3'); band.addColorStop(0.5, '#8d979e'); band.addColorStop(1, '#cdd3d7'); }
+    else { band.addColorStop(0, '#fbeab0'); band.addColorStop(0.35, '#d2a94c'); band.addColorStop(0.7, '#8c6a22'); band.addColorStop(1, '#edd58a'); }
+    if (o.dmHidden) { // keep today's dashed inner ring cue for hidden tokens
+      c.lineWidth = lightOut - lightIn; c.strokeStyle = band; c.setLineDash([d * 0.1, d * 0.07]);
+      c.beginPath(); c.arc(cx, cy, (lightOut + lightIn) / 2, 0, TAU); c.stroke(); c.setLineDash([]);
+    } else { c.beginPath(); c.arc(cx, cy, lightOut, 0, TAU); c.arc(cx, cy, lightIn, 0, TAU, true); c.fillStyle = band; c.fill(); }
     // content
-    const fg = textOn(t.color);
-    if (t.icon && DM.ICONS[t.icon]) {
+    const fg = textOn(col);
+    /* portraits:hook — T5 v2 §7.3 step 4: the single portrait hook. paintFace (portraits.js) clips to innerR and
+       returns false when there is no portrait → fallback icon/initials, clipped to the same circle innerR = r − 0.12 d. */
+    const innerR = r - d * 0.12;
+    const hasPortrait = !!(DM.Portraits && DM.Portraits.paintFace(c, t, cx, cy, innerR));
+    if (!hasPortrait) {
+      c.save(); c.beginPath(); c.arc(cx, cy, innerR, 0, TAU); c.clip();
+      // fallback disc (T5 §3): token colour, lighten .35 NW → darken .25 at the rim
+      const dg = c.createRadialGradient(cx - innerR * 0.35, cy - innerR * 0.4, 0, cx, cy, innerR * 1.05);
+      dg.addColorStop(0, lighten(col, 0.35)); dg.addColorStop(1, darken(col, 0.25));
+      c.fillStyle = dg; c.fillRect(cx - innerR, cy - innerR, innerR * 2, innerR * 2);
+    }
+    /* /portraits:hook */
+    if (!hasPortrait && t.icon && DM.ICONS[t.icon]) { /* portraits:hook: skip fallback when the portrait was painted */
       const s = (d * 0.5) / 24;
       c.save(); c.translate(cx - 12 * s, cy - 12 * s); c.scale(s, s);
       c.lineJoin = 'round'; c.lineWidth = 2.2; c.strokeStyle = fg === '#fff' ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.7)';
       c.stroke(P2D(t.icon)); c.fillStyle = fg; c.fill(P2D(t.icon), 'evenodd');
       c.restore();
-    } else {
+    } else if (!hasPortrait) { /* portraits:hook */
       const txt = (t.label || DM.initials(t.name)).slice(0, 3);
       const fs = d * (txt.length >= 3 ? 0.34 : txt.length === 2 ? 0.42 : 0.52);
       c.font = `800 ${fs}px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif`;
@@ -115,6 +146,9 @@ Ancient Dragon|gargantuan|dragon;Kraken|gargantuan|monstrosity;Purple Worm|garga
       c.lineJoin = 'round'; c.lineWidth = fs * 0.2; c.strokeStyle = fg === '#fff' ? 'rgba(0,0,0,.7)' : 'rgba(255,255,255,.75)';
       c.strokeText(txt, cx, cy + fs * 0.04); c.fillStyle = fg; c.fillText(txt, cx, cy + fs * 0.04);
     }
+    /* portraits:hook */ if (!hasPortrait) c.restore(); /* /portraits:hook */
+    // portrait groove
+    c.beginPath(); c.arc(cx, cy, innerR, 0, TAU); c.lineWidth = Math.max(1, f * 0.012); c.strokeStyle = 'rgba(0,0,0,.6)'; c.stroke();
     // number badge
     if (o.num) {
       const br = Math.max(d * 0.2, 7), bx = cx + r * 0.62, by = cy - r * 0.62;
@@ -143,6 +177,7 @@ Ancient Dragon|gargantuan|dragon;Kraken|gargantuan|monstrosity;Purple Worm|garga
   };
   function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function lighten(h, a) { const [r, g, b] = hex(h); const f = (v) => Math.round(v + (255 - v) * a); return `rgb(${f(r)},${f(g)},${f(b)})`; }
+  function darken(h, a) { const [r, g, b] = hex(h); const f = (v) => Math.round(v * (1 - a)); return `rgb(${f(r)},${f(g)},${f(b)})`; }
   function textOn(h) { const [r, g, b] = hex(h); return 0.299 * r + 0.587 * g + 0.114 * b > 170 ? '#1a1410' : '#fff'; }
   DM.textOn = textOn;
 })(window);

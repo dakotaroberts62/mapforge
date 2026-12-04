@@ -19,12 +19,17 @@
   const cellOf = (p) => { const [x, y] = U.api.toCell(p.x, p.y); return [Math.floor(x), Math.floor(y)]; };
 
   /* ---------------------------------------------------------------- drawing */
+  // light level per cell, sampled once per map from the painted map canvas (decor-art.js) so props share the floor's gloom
+  function lightNow() {
+    if (U.light === undefined) U.light = (DM.DecorArt && U.api && U.api.map && DM.DecorArt.lightSampler(U.api.map, document.getElementById('cMain'))) || null;
+    return U.light;
+  }
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
-    D.draw(x, info.cp, U.items);
+    D.draw(x, info.cp, U.items, { light: lightNow() });
     const it = U.editing && selItem();
     if (it) {
       const f = D.footprint(it.kind, it.rot), cp = info.cp, pad = cp * 0.06;
@@ -187,7 +192,7 @@
       if (api.ROLE === 'dm') buildPanel();
     },
     onMapLoad({ map, rec, role }) {
-      U.sel = null;
+      U.sel = null; U.light = undefined;
       if (role !== 'dm') { U.items = []; U.edited = false; redraw(); return; }
       if (rec && rec.decor) setItems(D.decode(rec.decor), true);
       else setItems(U.auto ? D.scatter(map) : [], false);
@@ -198,7 +203,7 @@
     keepRecord() { return U.edited; },
     onBuildState(st) { st.decor = D.encode(U.items); },
     onRemoteState(m) { U.items = D.decode(m.decor); redraw(); },
-    onExport(ctx, info) { D.draw(ctx, info.cp, U.items); },
+    onExport(ctx, info) { D.draw(ctx, info.cp, U.items, { light: lightNow() }); },
     onPointerDown(p) {
       if (!U.editing || U.tool === 'erase') return false;
       const it = selItem(); if (!it) return false;

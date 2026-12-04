@@ -340,6 +340,21 @@
     for (let i = 0; i < 6; i++) { const a = rng.float(0, TAU), d = R * rng.float(0.2, 0.8); c.beginPath(); c.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, R * 0.14, a, a + 2); c.stroke(); }
   }
 
+  /* [town-organic] stone well (town square) */
+  function drawWell(c, cp, o) {
+    at(c, cp, o.x + 0.5, o.y + 0.5, 0, (c) => {
+      c.fillStyle = 'rgba(0,0,0,.32)'; c.beginPath(); c.arc(0.07, 0.09, 0.44, 0, TAU); c.fill();
+      c.fillStyle = '#8e8a80'; c.strokeStyle = '#1b120a'; c.lineWidth = 0.045;
+      c.beginPath(); c.arc(0, 0, 0.42, 0, TAU); c.fill(); c.stroke();
+      c.strokeStyle = 'rgba(30,25,20,.55)'; c.lineWidth = 0.025;
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + 0.2; c.beginPath(); c.moveTo(Math.cos(a) * 0.26, Math.sin(a) * 0.26); c.lineTo(Math.cos(a) * 0.42, Math.sin(a) * 0.42); c.stroke(); }
+      c.beginPath(); c.arc(0, 0, 0.25, 0, TAU); c.fillStyle = '#1d3346'; c.fill(); c.strokeStyle = '#1b120a'; c.lineWidth = 0.04; c.stroke();
+      c.lineCap = 'round'; c.strokeStyle = '#1b120a'; c.lineWidth = 0.11; c.beginPath(); c.moveTo(-0.5, 0); c.lineTo(0.5, 0); c.stroke();
+      c.strokeStyle = '#7a4d22'; c.lineWidth = 0.06; c.stroke();
+      c.fillStyle = '#6b4220'; c.strokeStyle = '#1b120a'; c.lineWidth = 0.03; c.beginPath(); c.arc(0, 0, 0.07, 0, TAU); c.fill(); c.stroke();
+    });
+  }
+
   /* ---------- buildings (town) ---------- */
   function drawBuilding(c, cp, b, rng) {
     const x = b.x * cp, y = b.y * cp, w = b.w * cp, h = b.h * cp;
@@ -519,7 +534,36 @@
       });
       release(m);
     }
+    // [town-organic] fallback drawing for the new town tiles in the classic renderer (the painted renderer textures them)
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
+      const t = at2(x, y), px = x * cp, py = y * cp;
+      if (t === T.FIELD) {
+        g.fillStyle = '#b39a4e'; g.fillRect(px, py, cp, cp);
+        g.strokeStyle = 'rgba(90,70,25,.45)'; g.lineWidth = Math.max(1, cp * 0.05);
+        for (let k = 1; k < 3; k++) { g.beginPath(); g.moveTo(px, py + (k * cp) / 3); g.lineTo(px + cp, py + (k * cp) / 3); g.stroke(); }
+      } else if (t === T.GARDEN) {
+        g.fillStyle = '#6b4a2b'; g.fillRect(px, py, cp, cp);
+        g.fillStyle = '#7fae45';
+        for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(px + ((i + 0.5) * cp) / 3, py + ((j + 0.5) * cp) / 3, cp * 0.09, 0, TAU); g.fill(); }
+      } else if (t === T.FENCE) {
+        g.strokeStyle = '#6b4a2b'; g.lineWidth = Math.max(1.5, cp * 0.08);
+        const horiz = at2(x - 1, y) === T.FENCE || at2(x + 1, y) === T.FENCE || !(at2(x, y - 1) === T.FENCE || at2(x, y + 1) === T.FENCE);
+        g.beginPath();
+        if (horiz) { g.moveTo(px, py + cp * 0.5); g.lineTo(px + cp, py + cp * 0.5); } else { g.moveTo(px + cp * 0.5, py); g.lineTo(px + cp * 0.5, py + cp); }
+        g.stroke();
+        g.fillStyle = '#4a3119'; g.fillRect(px + cp * 0.42, py + cp * 0.42, cp * 0.16, cp * 0.16);
+      }
+    }
     if (has(T.WATER)) { const wm = smoothMask(map, cp, (x, y) => at2(x, y) === T.WATER, 0.6); waterRegion(map, g, cp, rng, wm); release(wm); }
+    // [town-organic] bridges (planks) drawn over the water
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
+      if (at2(x, y) !== T.BRIDGE) continue;
+      const px = x * cp, py = y * cp;
+      g.fillStyle = '#8a6236'; g.fillRect(px, py, cp, cp);
+      g.strokeStyle = 'rgba(40,25,10,.6)'; g.lineWidth = Math.max(1, cp * 0.04);
+      const horiz = at2(x - 1, y) === T.WATER || at2(x + 1, y) === T.WATER;
+      for (let k = 1; k < 4; k++) { g.beginPath(); if (horiz) { g.moveTo(px + (k * cp) / 4, py); g.lineTo(px + (k * cp) / 4, py + cp); } else { g.moveTo(px, py + (k * cp) / 4); g.lineTo(px + cp, py + (k * cp) / 4); } g.stroke(); }
+    }
     for (const b of map.buildings) drawBuilding(g, cp, b, rng);
     for (const d of map.doors) drawDoor(g, cp, d);
     for (const o of map.objs) {
@@ -534,6 +578,7 @@
         case 'table': drawTable(g, cp, o); break;
         case 'bed': drawBed(g, cp, o); break;
         case 'barrel': drawBarrel(g, cp, o); break;
+        case 'well': drawWell(g, cp, o); break; // [town-organic] well in the market square
       }
     }
     // trees: shadows first, then canopies (row order)

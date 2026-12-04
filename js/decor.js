@@ -65,7 +65,7 @@
   function nextId(items) { let n = 0; for (const it of items) { const m = /^d(\d+)$/.exec(it.id || ''); if (m) n = Math.max(n, +m[1]); } return 'd' + (n + 1); }
 
   /* ------------------------------------------------------------------ map analysis (cached per map) */
-  const FLOORISH = new Set([T.FLOOR, T.GRASS, T.PATH, T.COBBLE, T.WBLD]);
+  const FLOORISH = new Set([T.FLOOR, T.GRASS, T.PATH, T.COBBLE, T.WBLD, T.FIELD, T.GARDEN, T.BRIDGE].filter((t) => t !== undefined)); // [town-organic] new town ground tiles
   const RUG_OK_ON = new Set(['chest', 'table', 'bed', 'barrel']);
   const cache = new WeakMap();
   function info(map) {
@@ -100,6 +100,11 @@
     // rooms (dungeon) / buildings (town) index
     const room = new Int16Array(N).fill(-1);
     (map.type === 'town' ? map.buildings : map.rooms || []).forEach((r, i) => {
+      // [town-organic] L-shaped town buildings list their footprint cells; use them instead of the bounding box
+      if (map.type === 'town' && Array.isArray(r.cells)) {
+        for (const [x, y] of r.cells) if (x >= 0 && y >= 0 && x < w && y < h) room[idx(x, y)] = i;
+        return;
+      }
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (x >= 0 && y >= 0 && x < w && y < h) room[idx(x, y)] = i;
     });
     c = { w, h, idx, door, obj, zone, room };
@@ -188,6 +193,9 @@
   const ORTH = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N E S W  -> index == rot that puts the prop's back on that side
   const RING = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 
+  // [town-organic] indoor furniture never auto-scatters onto the new outdoor town tiles (L-shaped building bounding boxes reach them)
+  const INDOOR_KINDS = new Set(['table', 'chair', 'bookshelf', 'statue', 'rug', 'bed', 'altar', 'brazier', 'torch']);
+  const OUTDOOR_GROUND = new Set([T.FIELD, T.GARDEN, T.FENCE, T.BRIDGE].filter((t) => t !== undefined));
   function scatter(map, opts) {
     opts = opts || {};
     const rng = DM.makeRng(`${map.seed}|decor|${map.type}|${map.size}`);
@@ -208,6 +216,7 @@
       }
       if (map.type === 'dungeon' && I.room[i] < 0) return false; // never in corridors
       if (map.type === 'town' && t === T.WBLD && I.room[i] < 0) return false;
+      if (INDOOR_KINDS.has(kind) && OUTDOOR_GROUND.has(t)) return false; // [town-organic] no furniture on fields/gardens/fences/bridges
       return true;
     };
     // a cell may be filled only if its walkable orthogonal neighbours stay connected around it (no corridor/choke blocking)

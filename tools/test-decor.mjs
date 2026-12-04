@@ -27,7 +27,8 @@ check('decor layer sits below tokens and fog', await p.evaluate(() => { const id
 // ---- auto-scatter: on by default, deterministic, sensible
 const rules = await p.evaluate(() => {
   const D = DM.Decor, T = DM.T, out = { combos: 0, empty: [], badCell: 0, door: 0, corridor: 0, split: 0, nondet: 0 };
-  const FLOOR = new Set([T.FLOOR, T.GRASS, T.PATH, T.COBBLE, T.WBLD]);
+  const FLOOR = new Set([T.FLOOR, T.GRASS, T.PATH, T.COBBLE, T.WBLD, T.FIELD, T.GARDEN, T.BRIDGE]); // [town-organic] new walkable town tiles
+  const INDOOR = new Set(['table', 'chair', 'bookshelf', 'statue', 'rug', 'bed', 'altar', 'brazier', 'torch']), OUTDOOR = new Set([T.FIELD, T.GARDEN, T.FENCE, T.BRIDGE]); // [town-organic]
   const regions = (m, blocked) => { const seen = new Uint8Array(m.w * m.h); let n = 0; const ok = (x, y) => { const t = DM.tileAt(m, x, y); return t !== -1 && t !== T.ROCK && t !== T.TREE && t !== T.WATER && !blocked.has(y * m.w + x); };
     for (let i = 0; i < m.w * m.h; i++) { const x0 = i % m.w, y0 = (i / m.w) | 0; if (seen[i] || !ok(x0, y0)) continue; n++; const st = [i]; seen[i] = 1;
       while (st.length) { const c = st.pop(), cx = c % m.w, cy = (c / m.w) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = cx + dx, Y = cy + dy, j = Y * m.w + X; if (X < 0 || Y < 0 || X >= m.w || Y >= m.h || seen[j] || !ok(X, Y)) continue; seen[j] = 1; st.push(j); } } } return n; };
@@ -39,6 +40,7 @@ const rules = await p.evaluate(() => {
     const roomOf = (x, y) => m.rooms.some((r) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h);
     for (const it of its) for (const [x, y] of D.cells(it)) {
       if (!FLOOR.has(DM.tileAt(m, x, y))) out.badCell++;
+      if (INDOOR.has(it.kind) && OUTDOOR.has(DM.tileAt(m, x, y))) out.badCell++; // [town-organic] no furniture on fields/gardens
       if (doors.has(y * m.w + x)) out.door++;
       if (t === 'dungeon' && !roomOf(x, y)) out.corridor++;
       if (D.layerOf(it.kind) === 'obj') blocked.add(y * m.w + x);
