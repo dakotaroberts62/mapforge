@@ -187,6 +187,7 @@
     name: 'decor',
     init(api) {
       U.api = api;
+      DM.decorItems = () => U.items; // read-only access for night.js light sources
       const c = (U.canvas = document.createElement('canvas')); c.id = 'cDecor';
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') buildPanel();

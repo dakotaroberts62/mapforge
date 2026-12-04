@@ -148,7 +148,7 @@
       drawFog(); renderTokens(); fit();
       $('loading').classList.remove('on');
       updateUI(); saveSettings();
-      try { history.replaceState(null, '', `#t=${type}&s=${size}&seed=${encodeURIComponent(map.seed)}`); } catch (e) { /* file:// */ }
+      try { history.replaceState(null, '', `#t=${type}&s=${size}&seed=${encodeURIComponent(map.seed)}${DM.hashExtra ? DM.hashExtra() : ''}`); } catch (e) { /* file:// */ }
       publish(true);
       if (opts.done) opts.done();
     }, 30);
