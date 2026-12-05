@@ -48,25 +48,25 @@
   };
   // interior props: k painter (or d = decor-system kind), w×h at rot 0, wall = hugs a wall (back to the wall)
   const INDOOR = {
-    tavern:     [{ k: 'bar', w: 3, h: 1, wall: 1 }, { k: 'hearth', w: 1, h: 1, wall: 1 }, { d: 'table', w: 2, h: 1 }, { d: 'table', w: 2, h: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }],
-    smith:      [{ k: 'forge', w: 1, h: 1, wall: 1 }, { k: 'anvil', w: 1, h: 1 }, { k: 'weaponRack', w: 1, h: 1, wall: 1 }, { k: 'weaponRack', w: 1, h: 1, wall: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }],
-    general:    [{ k: 'goodsShelf', w: 2, h: 1, wall: 1 }, { k: 'counter', w: 2, h: 1 }, { d: 'crate', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }, { d: 'crate', w: 1, h: 1, wall: 1 }],
-    apothecary: [{ k: 'potionShelf', w: 2, h: 1, wall: 1 }, { k: 'cauldron', w: 1, h: 1 }, { k: 'counter', w: 2, h: 1 }, { k: 'potionShelf', w: 2, h: 1, wall: 1 }],
-    magic:      [{ d: 'bookshelf', w: 2, h: 1, wall: 1 }, { k: 'orbTable', w: 1, h: 1 }, { d: 'bookshelf', w: 2, h: 1, wall: 1 }, { k: 'runes', w: 2, h: 2, floor: 1 }],
-    temple:     [{ d: 'altar', w: 2, h: 1, wall: 1 }, { k: 'pew', w: 2, h: 1 }, { k: 'pew', w: 2, h: 1 }, { d: 'brazier', w: 1, h: 1, wall: 1 }, { d: 'brazier', w: 1, h: 1, wall: 1 }],
-    stables:    [{ k: 'horse', w: 1, h: 2, wall: 1 }, { k: 'horse', w: 1, h: 2, wall: 1 }, { k: 'hay', w: 1, h: 1, wall: 1 }, { k: 'trough', w: 2, h: 1, wall: 1 }, { k: 'hay', w: 1, h: 1 }],
-    bakery:     [{ k: 'oven', w: 1, h: 1, wall: 1 }, { k: 'counter', w: 2, h: 1 }, { k: 'breadRack', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }],
-    tailor:     [{ k: 'clothRack', w: 2, h: 1, wall: 1 }, { k: 'mannequin', w: 1, h: 1 }, { d: 'table', w: 2, h: 1 }, { k: 'clothRack', w: 2, h: 1, wall: 1 }],
+    tavern:     [{ k: 'bar', w: 3, h: 1, wall: 1 }, { k: 'hearth', w: 1, h: 1, wall: 1 }, { d: 'table', w: 2, h: 1 }, { d: 'table', w: 2, h: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }, { k: 'candles', w: 1, h: 1 }, { k: 'broom', w: 1, h: 1, wall: 1 }],
+    smith:      [{ k: 'forge', w: 1, h: 1, wall: 1 }, { k: 'anvil', w: 1, h: 1 }, { k: 'weaponRack', w: 1, h: 1, wall: 1 }, { k: 'weaponRack', w: 1, h: 1, wall: 1 }, { d: 'barrel', w: 1, h: 1, wall: 1 }, { k: 'toolRack', w: 1, h: 1, wall: 1 }, { k: 'bucket', w: 1, h: 1 }],
+    general:    [{ k: 'goodsShelf', w: 2, h: 1, wall: 1 }, { k: 'counter', w: 2, h: 1 }, { d: 'crate', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }, { d: 'crate', w: 1, h: 1, wall: 1 }, { k: 'bucket', w: 1, h: 1 }, { k: 'broom', w: 1, h: 1, wall: 1 }],
+    apothecary: [{ k: 'potionShelf', w: 2, h: 1, wall: 1 }, { k: 'cauldron', w: 1, h: 1 }, { k: 'counter', w: 2, h: 1 }, { k: 'potionShelf', w: 2, h: 1, wall: 1 }, { k: 'candles', w: 1, h: 1 }],
+    magic:      [{ d: 'bookshelf', w: 2, h: 1, wall: 1 }, { k: 'orbTable', w: 1, h: 1 }, { d: 'bookshelf', w: 2, h: 1, wall: 1 }, { k: 'runes', w: 2, h: 2, floor: 1 }, { k: 'candles', w: 1, h: 1 }],
+    temple:     [{ d: 'altar', w: 2, h: 1, wall: 1 }, { k: 'pew', w: 2, h: 1 }, { k: 'pew', w: 2, h: 1 }, { d: 'brazier', w: 1, h: 1, wall: 1 }, { d: 'brazier', w: 1, h: 1, wall: 1 }, { k: 'candles', w: 1, h: 1 }],
+    stables:    [{ k: 'horse', w: 1, h: 2, wall: 1 }, { k: 'horse', w: 1, h: 2, wall: 1 }, { k: 'hay', w: 1, h: 1, wall: 1 }, { k: 'trough', w: 2, h: 1, wall: 1 }, { k: 'hay', w: 1, h: 1 }, { k: 'bucket', w: 1, h: 1 }],
+    bakery:     [{ k: 'oven', w: 1, h: 1, wall: 1 }, { k: 'counter', w: 2, h: 1 }, { k: 'breadRack', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }, { k: 'sack', w: 1, h: 1, wall: 1 }, { k: 'broom', w: 1, h: 1, wall: 1 }],
+    tailor:     [{ k: 'clothRack', w: 2, h: 1, wall: 1 }, { k: 'mannequin', w: 1, h: 1 }, { d: 'table', w: 2, h: 1 }, { k: 'clothRack', w: 2, h: 1, wall: 1 }, { k: 'candles', w: 1, h: 1 }],
     jeweler:    [{ k: 'displayCase', w: 2, h: 1 }, { k: 'strongbox', w: 1, h: 1, wall: 1 }, { k: 'counter', w: 2, h: 1 }],
     guard:      [{ k: 'weaponRack', w: 1, h: 1, wall: 1 }, { k: 'weaponRack', w: 1, h: 1, wall: 1 }, { d: 'table', w: 2, h: 1 }, { d: 'brazier', w: 1, h: 1, wall: 1 }],
   };
   const YARD = {
-    tavern: [{ d: 'barrel', w: 1, h: 1 }, { d: 'barrel', w: 1, h: 1 }, { k: 'bench', w: 2, h: 1, wall: 1 }],
-    smith: [{ k: 'coal', w: 1, h: 1 }, { d: 'barrel', w: 1, h: 1 }],
+    tavern: [{ d: 'barrel', w: 1, h: 1 }, { d: 'barrel', w: 1, h: 1 }, { k: 'bench', w: 2, h: 1, wall: 1 }, { k: 'logpile', w: 1, h: 1, wall: 1 }],
+    smith: [{ k: 'coal', w: 1, h: 1 }, { d: 'barrel', w: 1, h: 1 }, { k: 'bucket', w: 1, h: 1 }],
     general: [{ d: 'crate', w: 1, h: 1 }, { d: 'crate', w: 1, h: 1 }, { d: 'barrel', w: 1, h: 1 }],
     apothecary: [{ k: 'planter', w: 1, h: 1 }, { k: 'planter', w: 1, h: 1 }],
     stables: [{ k: 'hay', w: 1, h: 1 }, { k: 'hay', w: 1, h: 1 }, { k: 'trough', w: 2, h: 1, wall: 1 }],
-    bakery: [{ d: 'crate', w: 1, h: 1 }, { k: 'sack', w: 1, h: 1 }],
+    bakery: [{ d: 'crate', w: 1, h: 1 }, { k: 'sack', w: 1, h: 1 }, { k: 'logpile', w: 1, h: 1, wall: 1 }],
     temple: [{ d: 'brazier', w: 1, h: 1 }, { d: 'brazier', w: 1, h: 1 }],
     magic: [{ d: 'statue', w: 1, h: 1 }],
     guard: [{ k: 'weaponRack', w: 1, h: 1, wall: 1 }, { d: 'brazier', w: 1, h: 1 }],
@@ -77,7 +77,7 @@
     oven: { col: '255,160,60', r: 3.2, a: 0.85, glow: 0.4, flame: 0.6 }, cauldron: { col: '110,255,160', r: 2.8, a: 0.8, glow: 0.42, flame: 0.5 },
     orbTable: { col: '165,125,255', r: 3.2, a: 0.85, glow: 0.45, flame: 0.5 }, runes: { col: '175,135,255', r: 2.8, a: 0.7, glow: 0.35, flame: 0.3 },
     displayCase: { col: '130,220,255', r: 2.2, a: 0.6, glow: 0.3, flame: 0.3 }, altar: { col: '255,228,150', r: 3.4, a: 0.85, glow: 0.4, flame: 0.6 },
-    brazier: { col: '255,160,70', r: 3.2, a: 0.85, glow: 0.38, flame: 0.7 }, coal: { col: '255,110,40', r: 1.6, a: 0.6, glow: 0.3, flame: 0.4 },
+    brazier: { col: '255,160,70', r: 3.2, a: 0.85, glow: 0.38, flame: 0.7 }, coal: { col: '255,110,40', r: 1.6, a: 0.6, glow: 0.3, flame: 0.4 }, candles: { col: '255,200,110', r: 2.0, a: 0.55, glow: 0.26, flame: 0.3 },
   };
 
   /* ------------------------------------------------------------------ small helpers */
@@ -178,7 +178,7 @@
       return cands[0];
     };
     const commit = (s, spec, c, yard) => {
-      const p = { shop: s.id, k: spec.k, d: spec.d, x: c.x, y: c.y, w: spec.w, h: spec.h, r: c.r, fw: c.fw, fh: c.fh, floor: !!spec.floor, yard, s: hsh(s.id + spec.k + c.x + ',' + c.y) % 997 };
+      const p = { shop: s.id, k: spec.k, d: spec.d, x: c.x, y: c.y, w: spec.w, h: spec.h, r: c.r, fw: c.fw, fh: c.fh, floor: !!spec.floor, wall: !!spec.wall, yard, s: hsh(s.id + spec.k + c.x + ',' + c.y) % 997 };
       for (let yy = 0; yy < c.fh; yy++) for (let xx = 0; xx < c.fw; xx++) occ.add(key(c.x + xx, c.y + yy));
       props.push(p); (s.props || (s.props = [])).push(p); return p;
     };
@@ -312,14 +312,18 @@
   function drawShops(c, map, cp) {
     const shops = map.shops || []; if (!shops.length) return;
     // 1. floor tint, one union path per shop so seams don't double-blend
+    const ART = DM.ShopsArt;
     for (const s of shops) if (s.bi >= 0) {
-      c.fillStyle = rgba(s.col, 0.3); c.beginPath(); for (const [x, y] of s.cells) c.rect(x * cp, y * cp, cp, cp); c.fill();
+      let done = false;
+      if (ART) { try { ART.floor(c, s, cp); ART.decals(c, s, cp); done = true; } catch (e) { console.error('shops-art floor', e); } }
+      if (!done) { c.fillStyle = rgba(s.col, 0.3); c.beginPath(); for (const [x, y] of s.cells) c.rect(x * cp, y * cp, cp, cp); c.fill(); }
     }
     // 2. props: floor decals, painters, then decor-system props
     const items = [];
     const props = (map.shopProps || []).slice().sort((a, b) => (b.floor ? 1 : 0) - (a.floor ? 1 : 0) || a.y - b.y);
     for (const p of props.filter((q) => q.floor).concat(props.filter((q) => !q.floor))) {
       if (p.d) { items.push({ id: 'sp' + items.length, kind: p.d, x: p.x, y: p.y, rot: p.r, s: p.s }); continue; }
+      if (ART && ART.has(p.k)) { try { if (ART.drawProp(c, cp, p)) continue; } catch (e) { console.error('shops-art prop', e); } }
       const f = PAINT[p.k]; if (!f) continue;
       c.save(); c.translate((p.x + p.fw / 2) * cp, (p.y + p.fh / 2) * cp); c.rotate(p.r * PI / 2); c.scale(cp, cp); c.translate(-p.w / 2, -p.h / 2); c.lineJoin = 'round';
       if (!p.floor) { c.fillStyle = 'rgba(0,0,0,.18)'; rr(c, 0.08, 0.1, p.w - 0.12, p.h - 0.12, 0.1); c.fill(); }
@@ -327,6 +331,7 @@
       c.restore();
     }
     if (items.length && DM.Decor && DM.Decor.draw) { try { DM.Decor.draw(c, cp, items); } catch (e) { console.error(e); } }
+    if (ART) for (const p of props) if (p.d === 'table') { try { ART.tableTop(c, cp, p); } catch (e) { console.error(e); } }
     // 3. coloured wall trim on the shop's outer edges (door edge left open)
     for (const s of shops) if (s.bi >= 0) {
       const set = new Set(s.cells.map(([x, y]) => key(x, y))), d = s.door, segs = [];
@@ -392,7 +397,7 @@
     if (on) {
       if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
       c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
-      const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height); drawShops(x, map, info.cp);
+      const x = c.getContext('2d'), t0 = performance.now(); x.clearRect(0, 0, c.width, c.height); drawShops(x, map, info.cp); N.lastMs = performance.now() - t0;
     }
     redrawLabels(); syncBtns();
   }
