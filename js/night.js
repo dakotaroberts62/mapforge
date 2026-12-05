@@ -141,7 +141,7 @@
       glow(s.x, s.y, 0.9, '80,255,220', 0.22);
       for (let i = 0; i < s.n; i++) { const ox = ((i * 37) % 7 - 3) * 0.07, oy = ((i * 53) % 5 - 2) * 0.07; x.fillStyle = 'rgba(140,255,230,0.9)'; x.beginPath(); x.arc((s.x + ox) * K, (s.y + oy) * K, 0.07 * K, 0, 7); x.fill(); }
     }
-    for (const f of L.flies) { glow(f.x, f.y, 0.35 * f.s + 0.1, '220,255,120', 0.55); x.fillStyle = 'rgba(250,255,190,0.95)'; x.fillRect(f.x * K - 1, f.y * K - 1, 2, 2); }
+    if (!(DM.Anim && DM.Anim.drivesFlies && DM.Anim.drivesFlies())) for (const f of L.flies) { glow(f.x, f.y, 0.35 * f.s + 0.1, '220,255,120', 0.55); x.fillStyle = 'rgba(250,255,190,0.95)'; x.fillRect(f.x * K - 1, f.y * K - 1, 2, 2); }
     x.strokeStyle = 'rgba(200,220,255,0.35)'; x.lineWidth = 1.2; x.lineCap = 'round';
     for (const s of L.water) { x.beginPath(); x.moveTo(s.x * K, s.y * K); x.lineTo((s.x + s.l) * K, s.y * K); x.stroke(); }
     x.globalCompositeOperation = 'source-over';
@@ -164,6 +164,7 @@
     N.last = { warm: L.warm.length, windows: L.windows.length, moon: L.moon.length, flies: L.flies.length, shrooms: L.shrooms.length };
   }
   N.redraw = redraw;
+  N.collect = collect; // reused by anim.js so animated lights sit exactly on the night lights
 
   function syncButtons() {
     const show = N.api && applies(N.api.map);
@@ -182,7 +183,7 @@
     const api = N.api; if (!api) return;
     if (api.ROLE === 'dm') {
       try {
-        const h = (location.hash || '').replace(/&night=1/g, '').replace(/^#night=1&?/, '#');
+        const h = (location.hash || '').replace(/&night=1/g, '').replace(/&anim=[01]/g, '').replace(/^#night=1&?/, '#');
         history.replaceState(null, '', h + DM.hashExtra());
       } catch (e) { /* file:// */ }
       try { localStorage.setItem('mf.night', N.on ? '1' : '0'); } catch (e) { /* private mode */ }

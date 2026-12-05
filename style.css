@@ -168,3 +168,6 @@ body.night:not(.pv):not(.mirror) #cFog{opacity:.75}
 #shopCard i{font-size:13px;opacity:.9}
 #shopCard small{font-size:12px;opacity:.75}
 body.pv #shopCard,body.role-player #shopCard{display:none}
+
+/* map animation (js/anim.js): sits under tokens + fog */
+#cAnim{pointer-events:none}
