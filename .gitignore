@@ -6,3 +6,4 @@ tools/bin/
 *.log
 .DS_Store
 screenshots-*/
+anim-clips/
