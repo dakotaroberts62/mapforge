@@ -38,8 +38,10 @@
     if (map.type === 'town') {
       const bs = map.buildings || [];
       let tav = null; for (const b of bs) if (!tav || b.cells.length > tav.cells.length) tav = b;
-      for (const b of bs) {
-        const isTav = b === tav, set = new Set(b.cells.map(([x, y]) => x + ',' + y));
+      const tavSet = DM.Shops && DM.Shops.kindSet ? DM.Shops.kindSet(map, 'tavern') : null;
+      for (const sl of (DM.Shops && DM.Shops.lights ? DM.Shops.lights(map) : [])) L.warm.push(sl); // forge/oven/hearth/orb/altar glow + lantern signs
+      bs.forEach((b, bi) => {
+        const isTav = tavSet && tavSet.size ? tavSet.has(bi) : b === tav, set = new Set(b.cells.map(([x, y]) => x + ',' + y));
         // windows: footprint edges facing open ground, roughly every other edge cell
         for (const [x, y] of b.cells) for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
           if (set.has((x + dx) + ',' + (y + dy))) continue;
@@ -52,7 +54,7 @@
           const d = b.door;
           L.warm.push({ x: d.x + 0.5 + d.dx * 0.9, y: d.y + 0.5 + d.dy * 0.9, r: isTav ? 3.6 : 1.8, a: isTav ? 0.9 : 0.7, glow: isTav ? 0.4 : 0.24, flame: isTav ? 0.8 : 0.45 });
         }
-      }
+      });
       N.tavern = tav ? { x: tav.x, y: tav.y, w: tav.w, h: tav.h } : null;
       // street lamps along street centrelines
       for (const s of map.streets || []) {
@@ -101,7 +103,7 @@
     const W = map.w * K, H = map.h * K;
     x.clearRect(0, 0, W, H);
     x.globalCompositeOperation = 'source-over';
-    x.fillStyle = map.type === 'town' ? 'rgba(10,18,50,0.7)' : 'rgba(6,16,40,0.68)';
+    x.fillStyle = map.type === 'town' ? 'rgba(8,16,62,0.74)' : 'rgba(6,16,40,0.68)';
     x.fillRect(0, 0, W, H);
     const hole = (cx, cy, r, a) => {
       const gr = x.createRadialGradient(cx * K, cy * K, 0, cx * K, cy * K, r * K);
@@ -122,13 +124,13 @@
     // 2. tints: cool silver moonlight, warm firelight
     x.globalCompositeOperation = 'source-over';
     for (const m of L.moon) glow(m.x, m.y, m.r, '170,200,255', 0.14);
-    for (const l of L.warm) glow(l.x, l.y, l.r * 0.8, '255,150,60', l.glow);
+    for (const l of L.warm) glow(l.x, l.y, l.r * 0.8, l.col || '255,150,60', l.glow);
     for (const wd of L.windows) glow(wd.x, wd.y, wd.tav ? 1.4 : 0.9, '255,170,80', wd.tav ? 0.35 : 0.25);
     // 3. bright cores: flames, lamp heads, window panes
     x.globalCompositeOperation = 'lighter';
     for (const l of L.warm) {
       if (l.lamp) { x.fillStyle = 'rgba(40,30,20,0.9)'; x.globalCompositeOperation = 'source-over'; x.beginPath(); x.arc(l.x * K, l.y * K, 0.2 * K, 0, 7); x.fill(); x.globalCompositeOperation = 'lighter'; }
-      glow(l.x, l.y, 0.55 * (l.flame || 0.5) + 0.2, '255,210,120', 0.9);
+      glow(l.x, l.y, 0.55 * (l.flame || 0.5) + 0.2, l.col ? '255,235,190' : '255,210,120', 0.9);
     }
     for (const wd of L.windows) {
       x.fillStyle = wd.tav ? 'rgba(255,205,110,0.95)' : 'rgba(255,190,100,0.85)';
@@ -152,7 +154,7 @@
     c.style.display = on ? '' : 'none';
     syncButtons();
     if (!on) { N.sig = ''; return; }
-    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + decorLights().map((d) => d.kind + d.x + ',' + d.y).join(';');
+    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorLights().map((d) => d.kind + d.x + ',' + d.y).join(';');
     if (!force && sig === N.sig) return;
     N.sig = sig;
     if (c.width !== map.w * K || c.height !== map.h * K) { c.width = map.w * K; c.height = map.h * K; }

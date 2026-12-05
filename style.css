@@ -156,3 +156,15 @@ body.role-player{cursor:none}
 #cNight{pointer-events:none}
 body.night #cGrid{filter:invert(1);opacity:.45}
 body.night:not(.pv):not(.mirror) #cFog{opacity:.75}
+
+/* town shops (js/shops.js) */
+#cShops,#cShopLbl{pointer-events:none}
+#shopCard{position:absolute;left:50%;bottom:10px;transform:translate(-50%,12px);width:min(92%,380px);display:flex;gap:10px;align-items:center;background:rgba(20,14,8,.95);border:1px solid var(--accent);border-radius:14px;padding:9px 12px;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;box-shadow:0 6px 18px rgba(0,0,0,.5)}
+#shopCard.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#shopCard img{flex:none;width:48px;height:48px}
+#shopCard .sc-t{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+#shopCard b{font-size:16px;color:#ffe9b0}
+#shopCard span{font-size:12px;color:var(--accent);text-transform:uppercase;letter-spacing:.05em}
+#shopCard i{font-size:13px;opacity:.9}
+#shopCard small{font-size:12px;opacity:.75}
+body.pv #shopCard,body.role-player #shopCard{display:none}
