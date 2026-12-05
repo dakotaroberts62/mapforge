@@ -1,8 +1,8 @@
 // Organic town generator test: 100 seeds x 3 sizes.
 // Checks determinism, walkable connectivity, start (square centre) walkable, street-network connectivity,
-// every building has a door on its footprint edge that faces and reaches a street/path, stream continuity,
-// a bridge on every town, outline/roof/street render data sanity, and that dungeon/cave/forest are unaffected
-// (compare against tools/nontown-hashes.json if present).
+// every building has a door on its footprint edge that faces and reaches a street/path, stream continuity and a
+// bridge when hasWater (no water/bridge tiles otherwise), outline/roof/street render data sanity, and that
+// dungeon/cave/forest match tools/nontown-hashes.json (updated for optional water).
 import fs from 'fs'; import path from 'path'; import vm from 'vm'; import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -73,16 +73,22 @@ for (const size of ['small', 'medium', 'large']) {
     if (bOk) R.bldOk++;
     for (const s2 of m.streets || []) if (!s2.points || !s2.smooth) dataOk = false;
     if (dataOk) R.dataOk++;
-    // stream: water+bridge one connected component; at least one bridge
+    // stream: when hasWater, water+bridge is one connected component and there is a bridge;
+    // [water-optional] when not, there are no water or bridge tiles
     const wat = (i) => m.tiles[i] === T.WATER || m.tiles[i] === T.BRIDGE;
-    const wc = new Uint8Array(N); let wcomps = 0;
-    for (let i = 0; i < N; i++) {
-      if (!wat(i) || wc[i]) continue;
-      wcomps++; const q = [i]; wc[i] = 1;
-      while (q.length) { const j = q.pop(); const x = j % w, y = (j / w) | 0; for (const [dx, dy] of D4) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue; const k = ny * w + nx; if (wat(k) && !wc[k]) { wc[k] = 1; q.push(k); } } }
+    if (m.hasWater) {
+      const wc = new Uint8Array(N); let wcomps = 0;
+      for (let i = 0; i < N; i++) {
+        if (!wat(i) || wc[i]) continue;
+        wcomps++; const q = [i]; wc[i] = 1;
+        while (q.length) { const j = q.pop(); const x = j % w, y = (j / w) | 0; for (const [dx, dy] of D4) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue; const k = ny * w + nx; if (wat(k) && !wc[k]) { wc[k] = 1; q.push(k); } } }
+      }
+      if (wcomps === 1) R.streamOk++;
+      if (m.tiles.includes(T.BRIDGE)) R.bridgeOk++;
+    } else {
+      let anyW = false; for (let i = 0; i < N; i++) if (wat(i)) anyW = true;
+      if (!anyW) { R.streamOk++; R.bridgeOk++; }
     }
-    if (wcomps === 1) R.streamOk++;
-    if (m.tiles.includes(T.BRIDGE)) R.bridgeOk++;
   }
   console.log(`-- town ${size}: buildings ${R.blds} (L ${R.Ls})`);
   check(`${size}: deterministic (${R.det}/${NSEED})`, R.det === NSEED);
@@ -91,8 +97,8 @@ for (const size of ['small', 'medium', 'large']) {
   check(`${size}: street network connected (${R.streetConn}/${NSEED})`, R.streetConn === NSEED);
   check(`${size}: every door on building edge, faces & reaches a street (${R.doorOk}/${NSEED})`, R.doorOk === NSEED);
   check(`${size}: no unreachable building (${R.bldOk}/${NSEED})`, R.bldOk === NSEED);
-  check(`${size}: stream continuous (${R.streamOk}/${NSEED})`, R.streamOk === NSEED);
-  check(`${size}: bridge where a street/lane crosses the stream (${R.bridgeOk}/${NSEED})`, R.bridgeOk === NSEED);
+  check(`${size}: stream continuous when present, absent otherwise (${R.streamOk}/${NSEED})`, R.streamOk === NSEED);
+  check(`${size}: bridge on watered towns, no water/bridge otherwise (${R.bridgeOk}/${NSEED})`, R.bridgeOk === NSEED);
   check(`${size}: outline / roof / street centreline data present & consistent (${R.dataOk}/${NSEED})`, R.dataOk === NSEED);
 }
 // non-town maps unchanged vs the pre-town-rework hashes (captured before any town change)

@@ -19,6 +19,10 @@
       light: 'warm', lightAlpha: 0.34, ambient: 'rgba(6,4,2,.30)', vignette: 0.36,
     },
     cave: {
+      // CAVE-STONE (v1-16): caves no longer use the flagstone/grout/block painters (floor/floorAlt/grout/slab* are unused by caves now).
+      // rock* = wall mass + rubble tones, earth* = natural uneven rock / packed-earth floor tones (all [r,g,b]).
+      rockDark: [32, 26, 21], rockMid: [68, 57, 46], rockLight: [112, 97, 78],
+      earthDark: [116, 101, 80], earthMid: [148, 131, 106], earthLight: [178, 161, 132], pebble: ['#8d8576', '#a39a88', '#6f685b', '#b3a994'],
       floor: '#b9a884', floorAlt: '#ad9c78', grout: 'rgba(52,38,20,.45)', slabHi: 'rgba(255,240,210,.18)', slabLo: 'rgba(50,34,14,.22)',
       wall: '#241c15', wallHi: '#43362a', wallLo: '#0f0b08', wallOutline: '#080604',
       shadow: 'rgba(0,0,0,.5)', ao: 'rgba(12,7,3,.45)',
@@ -244,6 +248,120 @@
       c.closePath();
       c.fillStyle = rng.chance(0.5) ? 'rgba(120,96,66,.10)' : 'rgba(0,0,0,.16)'; c.fill();
       c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = Math.max(1, cp * 0.018); c.stroke();
+    }
+  }
+
+  /* =================================================================== CAVE STONE (v1-16, Pam) ==========================
+     Natural-cavern look, used ONLY when map.type === 'cave' (dungeon/town/outdoor paths are untouched). All seeded from the
+     map rng, so the same seed paints the same pixels; goes through the normal per-seed terrain cache.
+       caveColorField  - fbm noise -> 3-tone colour ramp, drawn low-res and smoothly upscaled (no tiles, no lines)
+       caveRock        - wall mass: mottled strata, jagged un-outlined shards, random-walk cracks, grit
+       caveFloor       - floor: uneven rock / packed earth: soft patches, hairline cracks, grit and pebbles (NO slabs, NO grout)
+       caveMask        - organicMask with a noise-bitten threshold -> ragged, chipped rock edge instead of a smooth blob
+       caveRubble      - pebbles and rubble heaped where the floor meets the wall
+     Grid lines are drawn by classicGrid exactly as before, so the grid stays readable. */
+  function caveColorField(rng, W, H, step, freq, c0, c1, c2) {
+    const f = fbmGrid(rng, W, H, step, freq), cv = mk(f.gw, f.gh), x = cv.getContext('2d'), id = x.createImageData(f.gw, f.gh), d = id.data;
+    for (let i = 0; i < f.data.length; i++) {
+      const t = clamp((f.data[i] - 0.28) / 0.44, 0, 1), a = t < 0.5 ? c0 : c1, b = t < 0.5 ? c1 : c2, u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+      d[i * 4] = a[0] + (b[0] - a[0]) * u; d[i * 4 + 1] = a[1] + (b[1] - a[1]) * u; d[i * 4 + 2] = a[2] + (b[2] - a[2]) * u; d[i * 4 + 3] = 255;
+    }
+    x.putImageData(id, 0, 0);
+    return cv;
+  }
+  function drawField(c, cv, W, H) { c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.drawImage(cv, 0, 0, W, H); c.restore(); }
+  // wandering crack: random walk with small turns and the odd fork; dark line + faint lit lip below it
+  function crack(c, rng, x, y, ang, segLen, n, dark, lit, lw, fork) {
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    const pts = [[x, y]];
+    for (let i = 0; i < n; i++) {
+      ang += rng.float(-0.75, 0.75); x += Math.cos(ang) * segLen * rng.float(0.6, 1.3); y += Math.sin(ang) * segLen * rng.float(0.6, 1.3); pts.push([x, y]);
+      if (fork && i > 1 && rng.chance(0.18)) crack(c, rng, x, y, ang + rng.float(0.6, 1.2) * (rng.chance(0.5) ? 1 : -1), segLen, rng.int(2, 4), dark, lit, lw * 0.7, false);
+    }
+    const trace = (dx, dy) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0] + dx, p[1] + dy) : c.moveTo(p[0] + dx, p[1] + dy))); c.stroke(); };
+    c.strokeStyle = lit; c.lineWidth = lw; trace(lw * 0.9, lw * 1.1);
+    c.strokeStyle = dark; c.lineWidth = lw; trace(0, 0);
+  }
+  // jagged chip of rock (random angular outline, no stroke): lit top-left facet over a dark offset copy
+  function shard(c, rng, x, y, r, litCol, darkCol) {
+    const sides = rng.int(4, 8), rot = rng.float(0, TAU), sq = rng.float(0.55, 1), pts = [];
+    for (let i = 0; i < sides; i++) { const a = rot + (i / sides) * TAU + rng.float(-0.3, 0.3), rr = r * rng.float(0.45, 1.1); pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr * sq]); }
+    const path = (ox, oy) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0] + ox, p[1] + oy) : c.moveTo(p[0] + ox, p[1] + oy))); c.closePath(); };
+    path(r * 0.1, r * 0.13); c.fillStyle = darkCol; c.fill();
+    path(0, 0); c.fillStyle = litCol; c.fill();
+  }
+  function caveRock(c, rng, W, H, cp, pal, low) {
+    const area = (W * H) / (cp * cp);
+    drawField(c, caveColorField(rng, W, H, low ? 8 : 4, cp * 1.3, pal.rockDark, pal.rockMid, pal.rockLight), W, H);
+    blotches(c, rng, W, H, area * 1.1, cp * 0.5, cp * 1.8, [[6, 4, 3], [10, 8, 6], [80, 68, 54]], 0.3);
+    if (low) return;
+    // strata: long faint bands at a seeded dip, broken up
+    const dip = rng.float(-0.5, 0.5);
+    c.save(); c.lineCap = 'round';
+    for (let i = 0; i < area * 0.5; i++) {
+      const x = rng.float(0, W), y = rng.float(0, H), len = cp * rng.float(0.5, 1.6), a = dip + rng.float(-0.18, 0.18);
+      c.strokeStyle = rng.chance(0.5) ? 'rgba(130,112,90,.10)' : 'rgba(0,0,0,.20)'; c.lineWidth = cp * rng.float(0.02, 0.06);
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len + rng.float(-2, 2)); c.stroke();
+    }
+    c.restore();
+    for (let i = 0; i < area * 2.2; i++) shard(c, rng, rng.float(0, W), rng.float(0, H), cp * rng.float(0.14, 0.5), rng.chance(0.55) ? 'rgba(135,114,88,.17)' : 'rgba(0,0,0,.2)', 'rgba(0,0,0,.26)');
+    for (let i = 0; i < area * 0.75; i++) crack(c, rng, rng.float(0, W), rng.float(0, H), rng.float(0, TAU), cp * 0.2, rng.int(3, 8), 'rgba(4,3,2,.62)', 'rgba(150,128,100,.14)', Math.max(1, cp * 0.026), true);
+    // grit
+    for (let i = 0; i < area * 14; i++) { c.fillStyle = rng.chance(0.5) ? 'rgba(170,150,120,.20)' : 'rgba(0,0,0,.30)'; const r = cp * rng.float(0.01, 0.03); c.fillRect(rng.float(0, W), rng.float(0, H), r * 2, r * 1.6); }
+  }
+  function caveFloor(c, rng, map, cp, pal, low) {
+    const W = map.w * cp, H = map.h * cp, area = map.w * map.h;
+    drawField(c, caveColorField(rng, W, H, low ? 8 : 4, cp * 1.7, pal.earthDark, pal.earthMid, pal.earthLight), W, H);
+    blotches(c, rng, W, H, area * 1.0, cp * 0.4, cp * 1.4, [[88, 72, 52], [196, 184, 160], [70, 62, 52]], 0.16);
+    if (low) return;
+    // uneven rock surface: faint raised / sunken plates with irregular edges (never a rectangular layout)
+    for (let i = 0; i < area * 1.6; i++) shard(c, rng, rng.float(0, W), rng.float(0, H), cp * rng.float(0.2, 0.6), rng.chance(0.5) ? 'rgba(240,226,196,.12)' : 'rgba(40,26,12,.11)', 'rgba(30,20,10,.14)');
+    for (let i = 0; i < area * 0.5; i++) crack(c, rng, rng.float(0, W), rng.float(0, H), rng.float(0, TAU), cp * 0.22, rng.int(3, 8), 'rgba(36,26,15,.42)', 'rgba(240,226,196,.10)', Math.max(1, cp * 0.02), true);
+    // grit + tiny pebbles
+    for (let i = 0; i < area * 20; i++) { c.fillStyle = rng.chance(0.5) ? 'rgba(240,228,205,.16)' : 'rgba(30,20,10,.20)'; const r = cp * rng.float(0.01, 0.03); c.fillRect(rng.float(0, W), rng.float(0, H), r * 2, r * 1.6); }
+    for (let i = 0; i < area * 1.2; i++) pebble(c, rng, rng.float(0, W), rng.float(0, H), cp * rng.float(0.03, 0.06), pal.pebble, 0.8);
+  }
+  function pebble(c, rng, x, y, r, tones, a) {
+    c.save(); c.globalAlpha = a;
+    c.fillStyle = 'rgba(0,0,0,.38)'; c.beginPath(); c.ellipse(x + r * 0.35, y + r * 0.5, r * 1.05, r * 0.8, 0, 0, TAU); c.fill();
+    const n = 6, rot = rng.float(0, TAU); c.beginPath();
+    for (let i = 0; i < n; i++) { const t = rot + (i / n) * TAU, rr = r * rng.float(0.8, 1.15); const px = x + Math.cos(t) * rr, py = y + Math.sin(t) * rr * 0.85; i ? c.lineTo(px, py) : c.moveTo(px, py); }
+    c.closePath(); c.fillStyle = tones[(rng.next() * tones.length) | 0]; c.fill();
+    c.fillStyle = 'rgba(255,248,230,.28)'; c.beginPath(); c.ellipse(x - r * 0.3, y - r * 0.35, r * 0.4, r * 0.28, 0, 0, TAU); c.fill();
+    c.restore();
+  }
+  function caveMask(map, cp, pred, rng) {
+    const K = 12, LW = map.w * K, LH = map.h * K, low = mk(LW, LH), lx = low.getContext('2d');
+    lx.fillStyle = '#fff';
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (pred(x, y)) lx.fillRect(x * K, y * K, K, K);
+    const bl = mk(LW, LH), bx = bl.getContext('2d');
+    bx.filter = `blur(${K * 0.42}px)`; bx.drawImage(low, 0, 0); bx.filter = 'none';
+    const id = bx.getImageData(0, 0, LW, LH), d = id.data, n1 = noiseField(rng, 0, 0), n2 = noiseField(rng, 0, 0), n3 = noiseField(rng, 0, 0);
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+      const i = (y * LW + x) * 4 + 3;
+      if (d[i] === 0 || d[i] === 255) continue; // only the blurred edge band needs the noise
+      const nz = n1(x / (K * 0.7), y / (K * 0.7)) * 0.5 + n2(x / (K * 0.3), y / (K * 0.3)) * 0.32 + n3(x / (K * 0.12), y / (K * 0.12)) * 0.18; // ~0..1
+      const v = (d[i] - 128 + (nz - 0.5) * 120) * 9 + 128; d[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+    bx.putImageData(id, 0, 0);
+    const full = mk(map.w * cp, map.h * cp), fx = full.getContext('2d');
+    fx.imageSmoothingEnabled = true; fx.imageSmoothingQuality = 'high'; fx.drawImage(bl, 0, 0, full.width, full.height);
+    release(low, bl);
+    return full;
+  }
+  // pebbles / rubble heaped along the wall foot (floor cell next to a wall cell), a few spilling onto the rock side
+  function caveRubble(g, rng, map, cp, K, pal, low) {
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
+      const k = K(x, y); if (k === 'wall' || k === 'water') continue;
+      for (const [dx, dy] of dirs) {
+        if (K(x + dx, y + dy) !== 'wall' || !rng.chance(low ? 0.3 : 0.6)) continue;
+        const cluster = rng.int(1, low ? 2 : 4), ex = x + 0.5 + dx * 0.5, ey = y + 0.5 + dy * 0.5;
+        for (let i = 0; i < cluster; i++) {
+          const along = rng.float(-0.4, 0.4), inward = rng.float(-0.06, 0.26), px = ex + -dy * along - dx * inward, py = ey + dx * along - dy * inward;
+          pebble(g, rng, px * cp, py * cp, cp * rng.float(0.035, 0.1), pal.pebble, 0.95);
+        }
+      }
     }
   }
 
@@ -527,17 +645,20 @@
   }
 
   function paintUnderground(g, map, cp, rng, K, pal, low, area) {
-    const W = map.w * cp, H = map.h * cp, dungeon = map.type === 'dungeon';
-    rockMass(g, rng, W, H, cp, pal, low);
+    const W = map.w * cp, H = map.h * cp, dungeon = map.type === 'dungeon', cave = map.type === 'cave' && DM.caveStone !== false; // DM.caveStone = false -> old flagstone cave (A/B screenshots)
+    if (cave) caveRock(g, rng, W, H, cp, pal, low); else rockMass(g, rng, W, H, cp, pal, low);
     const floorPred = (x, y) => { const k = K(x, y); return k !== 'wall'; };
-    const mask = dungeon ? cellMask(map, cp, floorPred) : organicMask(map, cp, floorPred, 0.5);
+    const mask = dungeon ? cellMask(map, cp, floorPred) : cave ? caveMask(map, cp, floorPred, rng) : organicMask(map, cp, floorPred, 0.5);
     // wall outline + cast shadow of the rock mass onto the floor (down-right)
     outlineMask(g, mask, pal.wallOutline, cp * 0.1, cp * 0.3);
     // floor: stone slabs (clipped to floor mask)
     const fl = mk(W, H), fx = fl.getContext('2d');
-    stoneFloor(fx, rng, map, cp, pal, low);
-    blotches(fx, rng, W, H, area * 1.2, cp * 0.6, cp * 2.2, [[120, 98, 60], [235, 220, 175], [150, 130, 95]], 0.16);
-    if (!low) grain(fx, rng, W, H, 0.07, Math.max(2, Math.round(cp / 16)));
+    if (cave) caveFloor(fx, rng, map, cp, pal, low); // natural rock / packed earth, no slabs
+    else {
+      stoneFloor(fx, rng, map, cp, pal, low);
+      blotches(fx, rng, W, H, area * 1.2, cp * 0.6, cp * 2.2, [[120, 98, 60], [235, 220, 175], [150, 130, 95]], 0.16);
+      if (!low) grain(fx, rng, W, H, 0.07, Math.max(2, Math.round(cp / 16)));
+    }
     fx.globalCompositeOperation = 'destination-in'; fx.drawImage(mask, 0, 0);
     g.drawImage(fl, 0, 0);
     release(fl);
@@ -559,6 +680,7 @@
     g.save(); g.globalAlpha = 0.55; g.drawImage(lip, 0, 0); g.restore();
     release(lip, tm);
     release(wallMask);
+    if (cave) caveRubble(g, rng, map, cp, K, pal, low);
     waterLayer(g, map, cp, rng, K, low, !dungeon);
     release(mask);
   }

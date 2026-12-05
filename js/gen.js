@@ -143,6 +143,7 @@
       stairInfo = '2 stairs';
     }
     // pools
+    // [water-optional] still consume the same rng draws so later pillars/chests stay put
     for (const r of rooms) {
       if (r.w >= 7 && r.h >= 7 && rng.chance(0.28)) {
         const cx = r.x + r.w / 2 - 0.5, cy = r.y + r.h / 2 - 0.5;
@@ -153,7 +154,7 @@
           const d = Math.pow((x - cx) / (rx + 0.5), 2) + Math.pow((y - cy) / (ry + 0.5), 2) + rng.float(-0.18, 0.18);
           if (d < 1) { if (!free(x, y)) ok = false; cells.push([x, y]); }
         }
-        if (ok && cells.length > 2) for (const [x, y] of cells) { tset(m, x, y, T.WATER); occ.add(y * w + x); }
+        if (ok && cells.length > 2 && m.hasWater) for (const [x, y] of cells) { tset(m, x, y, T.WATER); occ.add(y * w + x); }
       }
     }
     // pillars
@@ -262,6 +263,7 @@
       stairInfo = ' · 2 stairs';
     }
     // pools
+    // [water-optional] always run the same rng draws; only paint water when hasWater
     const nPools = { small: 1, medium: 2, large: 4 }[m.size];
     const openCells = floors.filter(([x, y]) => open(x, y, 2) && !occ.has(idx(x, y)));
     let pools = 0;
@@ -271,9 +273,9 @@
       for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
         if (!free(x, y) || tget(m, x, y) !== T.FLOOR) continue;
         const d = Math.hypot(x - cx, y - cy) + rng.float(-0.5, 0.5);
-        if (d < r) { tset(m, x, y, T.WATER); occ.add(idx(x, y)); }
+        if (d < r && m.hasWater) { tset(m, x, y, T.WATER); occ.add(idx(x, y)); }
       }
-      pools++;
+      if (m.hasWater) pools++;
     }
     // stalagmites
     const stals = [];
@@ -350,18 +352,23 @@
       clearings.push({ cx, cy });
     }
     // ponds
+    // [water-optional] always run blob() so the rng stays in sync; only paint water / clear trees when hasWater
     const nPond = { small: 1, medium: 2, large: 3 }[m.size];
     let ponds = 0;
     for (let a = 0; a < 60 && ponds < nPond; a++) {
       const r = rng.float(2.2, 3.8) * Math.min(sc, 1.4);
       const cx = rng.float(6, w - 6), cy = rng.float(5, h - 5);
       if (pathCells.some(([px, py]) => Math.hypot(px - cx, py - cy) < r + 2.5)) continue;
-      blob(m, rng, cx, cy, r * 1.2, r * 0.9, (x, y) => tset(m, x, y, T.WATER));
-      for (let yy = -r - 2; yy <= r + 2; yy++) for (let xx = -r * 1.2 - 2; xx <= r * 1.2 + 2; xx++) {
-        const X = Math.round(cx + xx), Y = Math.round(cy + yy);
-        if (tget(m, X, Y) === T.TREE && Math.hypot((X - cx) / 1.4, Y - cy) < r + 1) tset(m, X, Y, T.GRASS);
+      blob(m, rng, cx, cy, r * 1.2, r * 0.9, (x, y) => { if (m.hasWater) tset(m, x, y, T.WATER); });
+      if (m.hasWater) {
+        for (let yy = -r - 2; yy <= r + 2; yy++) for (let xx = -r * 1.2 - 2; xx <= r * 1.2 + 2; xx++) {
+          const X = Math.round(cx + xx), Y = Math.round(cy + yy);
+          if (tget(m, X, Y) === T.TREE && Math.hypot((X - cx) / 1.4, Y - cy) < r + 1) tset(m, X, Y, T.GRASS);
+        }
+        ponds++;
+      } else {
+        ponds++; // keep the loop count (and later rng) identical; stats use 0 when !hasWater
       }
-      ponds++;
     }
     // objects
     const occ = new Set();
@@ -398,7 +405,7 @@
     const nCh = Math.min(nooks.length, { small: 1, medium: 2, large: 4 }[m.size]);
     for (let i = 0; i < nCh; i++) { const [x, y] = nooks[i]; m.objs.push({ t: 'chest', x, y, rot: rng.int(0, 3) }); occ.add(idx(x, y)); }
     let trees = 0; for (let i = 0; i < m.tiles.length; i++) if (m.tiles[i] === T.TREE) trees++;
-    m.stats = `${trees} trees · ${ponds} ponds · ${clearings.length} clearings · ${nCh} chests`;
+    m.stats = `${trees} trees · ${m.hasWater ? ponds : 0} ponds · ${clearings.length} clearings · ${nCh} chests`; // [water-optional]
   }
 
   /* --------------------------------------------------------------------- town */
@@ -672,6 +679,9 @@
       alleys++;
     }
     // ---------------------------------------------------------------- stream crossing the town (after streets; bridges where streets cross)
+    // [water-optional] no stream and no bridges when hasWater is false (forked stream rngs are unused, so the
+    // main map rng is unchanged; buildings may occupy the former stream bed, which is the natural fill-in).
+    if (m.hasWater) {
     // Try both orientations x both sides and keep the candidate whose water overlaps the fewest street cells
     // (so streets cross the stream rather than running along it). Deterministic: candidates use forked rngs.
     {
@@ -719,6 +729,7 @@
 
     // bridges where streets cross the stream
     for (let i = 0; i < N; i++) if (street[i] && water[i]) { bridge[i] = 1; water[i] = 0; }
+    } // [water-optional]
 
     // ---------------------------------------------------------------- 4. buildings
     const dStreet = distFrom(street);
@@ -904,7 +915,8 @@
 
     // [town-organic] If no street crosses the stream, run a short lane from the nearest street straight across
     // the stream (bridge on the water cells) so the stream always has at least one bridge.
-    if (!bridge.some((b) => b)) {
+    // [water-optional] only when a stream was generated
+    if (m.hasWater && !bridge.some((b) => b)) {
       const crossable = (i) => !street[i] && bld[i] < 0 && !pathM[i];
       let bestLane = null;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -1217,9 +1229,18 @@
     }
   }
 
-  DM.generate = function (type, size, seed) {
+  // [water-optional] opts.water: 'auto' (default) | true | false.
+  // The auto roll uses a derived rng (seed + ':water') so it never advances the map rng; a seed that rolls
+  // hasWater=true is identical to the pre-optional layout.
+  DM.generate = function (type, size, seed, opts) {
     seed = DM.normSeed(seed) || DM.randomSeed();
+    opts = opts || {};
+    let hasWater;
+    if (opts.water === true) hasWater = true;
+    else if (opts.water === false) hasWater = false;
+    else hasWater = DM.makeRng(seed + ':water').chance(0.5);
     const m = newMap(type, size, seed, type === 'dungeon' || type === 'cave' ? T.ROCK : T.GRASS);
+    m.hasWater = hasWater;
     const rng = DM.makeRng(`${seed}|${type}|${size}`);
     ({ dungeon: genDungeon, cave: genCave, forest: genForest, town: genTown })[type](m, rng);
     return m;
