@@ -28,12 +28,12 @@
     const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : map.tiles[y * w + x]);
     const L = { warm: [], windows: [], moon: [], flies: [], shrooms: [], water: [] };
     for (const o of map.objs || []) {
-      if (o.t === 'campfire') L.warm.push({ x: o.x + 0.5, y: o.y + 0.5, r: 5.5, a: 0.95, glow: 0.42, flame: 1 });
-      else if (o.t === 'stall' || o.t === 'well') L.warm.push({ x: o.x + 0.5, y: o.y + 0.5, r: 2.6, a: 0.75, glow: 0.25, flame: 0.5 });
+      if (o.t === 'campfire') L.warm.push({ x: o.x + 0.5, y: o.y + 0.5, r: 5.5, a: 0.95, glow: 0.42, flame: 1, k: 'campfire' });
+      else if (o.t === 'stall' || o.t === 'well') L.warm.push({ x: o.x + 0.5, y: o.y + 0.5, r: 2.6, a: 0.75, glow: 0.25, flame: 0, k: o.t });
     }
     for (const d of decorLights()) {
       const big = d.kind === 'brazier';
-      L.warm.push({ x: d.x + 0.5, y: d.y + 0.5, r: big ? 3.6 : 2.6, a: 0.85, glow: big ? 0.38 : 0.3, flame: big ? 0.8 : 0.55 });
+      L.warm.push({ x: d.x + 0.5, y: d.y + 0.5, r: big ? 3.6 : 2.6, a: 0.85, glow: big ? 0.38 : 0.3, flame: big ? 0.8 : 0.55, k: d.kind });
     }
     if (map.type === 'town') {
       const bs = map.buildings || [];
@@ -52,7 +52,7 @@
         }
         if (b.door) { // lantern by every door; the tavern gets a big warm spill
           const d = b.door;
-          L.warm.push({ x: d.x + 0.5 + d.dx * 0.9, y: d.y + 0.5 + d.dy * 0.9, r: isTav ? 3.6 : 1.8, a: isTav ? 0.9 : 0.7, glow: isTav ? 0.4 : 0.24, flame: isTav ? 0.8 : 0.45 });
+          L.warm.push({ x: d.x + 0.5 + d.dx * 0.9, y: d.y + 0.5 + d.dy * 0.9, r: isTav ? 3.6 : 1.8, a: isTav ? 0.9 : 0.7, glow: isTav ? 0.4 : 0.24, flame: 0, k: 'lantern' });
         }
       });
       N.tavern = tav ? { x: tav.x, y: tav.y, w: tav.w, h: tav.h } : null;
@@ -64,7 +64,7 @@
           next = i + 8 + Math.floor(rng.next() * 4);
           const [px, py] = pts[i];
           if (L.warm.some((q) => Math.abs(q.x - px) + Math.abs(q.y - py) < 5)) continue;
-          L.warm.push({ x: px, y: py, r: 2.8, a: 0.85, glow: 0.28, flame: 0.6, lamp: 1 });
+          L.warm.push({ x: px, y: py, r: 2.8, a: 0.85, glow: 0.28, flame: 0, lamp: 1, k: 'lamp' });
         }
       }
     } else {

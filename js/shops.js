@@ -241,7 +241,7 @@
         const L = LIGHT[p.k || p.d]; if (!L) continue;
         out.push(Object.assign({ x: p.x + p.fw / 2, y: p.y + p.fh / 2, k: p.k || p.d }, L));
       }
-      if (s.sign) out.push({ x: s.sign.x, y: s.sign.y, r: 1.7, a: 0.6, glow: 0.28, flame: 0.3, col: '255,190,110' });
+      if (s.sign) out.push({ x: s.sign.x, y: s.sign.y, r: 1.7, a: 0.6, glow: 0.28, flame: 0, col: '255,190,110', k: 'sign' });
     }
     return out;
   }

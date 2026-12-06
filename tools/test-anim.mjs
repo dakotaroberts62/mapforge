@@ -46,7 +46,63 @@ for (let i = 0; i < 8; i++) { await load(p, 'town', 'ANM' + i); const c = await 
 check('flowing water + glints + ripples on maps with water', wet >= 2, 'maps=' + wet);
 check('edge foam on maps with water', foam >= 2, 'maps=' + foam);
 check('cauldron/orb/rune effects in magic shops', magic >= 2, 'maps=' + magic);
+
 check('embers + smoke from big fires/forges/hearths', embers >= 2 && smoke >= 2, `embers maps=${embers} smoke maps=${smoke}`);
+
+// ---- regression: flames/embers only on real fire props; no fireflies by day; no flames on lamps/windows/signs
+const FIREK = { campfire: 1, torch: 1, brazier: 1, forge: 1, hearth: 1, oven: 1, candles: 1 };
+const BADK = { lantern: 1, lamp: 1, sign: 1, stall: 1, well: 1, window: 1, altar: 1, coal: 1, displayCase: 1 };
+const sceneFires = (map) => {
+  const list = [];
+  for (const o of map.objs || []) if (o.t === 'campfire') list.push({ k: 'campfire', x: o.x, y: o.y, fw: 1, fh: 1 });
+  const dec = (typeof window.DM.decorItems === 'function' && window.DM.decorItems()) || [];
+  for (const d of dec) if (d.kind === 'torch' || d.kind === 'brazier') list.push({ k: d.kind, x: d.x, y: d.y, fw: d.w || 1, fh: d.h || 1 });
+  for (const q of map.shopProps || []) { const k = q.k || q.d; if (FIREK[k]) list.push({ k, x: q.x, y: q.y, fw: q.fw || q.w || 1, fh: q.fh || q.h || 1 }); }
+  return list;
+};
+const onProp = (e, props) => props.some((p) => p.k === e.k && e.x >= p.x - 0.05 && e.x <= p.x + p.fw + 0.05 && e.y >= p.y - 0.05 && e.y <= p.y + p.fh + 0.05);
+let badFire = 0, badKind = 0, dayFlies = 0, dayGlow = 0, nCheck = 0, wetBodies = 0, badDir = 0, dirSamples = 0;
+const types = [['town', 16], ['forest', 12], ['cave', 10], ['dungeon', 8]];
+for (const [t, n] of types) for (let i = 0; i < n; i++) {
+  await load(p, t, 'FIX' + t[0].toUpperCase() + i);
+  for (const night of [false, true]) {
+    await p.evaluate((n) => window.DM.Night.set(n), night);
+    const r = await p.evaluate((night) => {
+      const A = window.DM.Anim; A.region = null; A.draw(4.2, { full: true, mode: 2 });
+      const map = window.__mf.map, S = A.sources(), L = A.lastDraw, fires = [];
+      for (const o of map.objs || []) if (o.t === 'campfire') fires.push({ k: 'campfire', x: o.x, y: o.y, fw: 1, fh: 1 });
+      const dec = (typeof DM.decorItems === 'function' && DM.decorItems()) || [];
+      for (const d of dec) if (d.kind === 'torch' || d.kind === 'brazier') fires.push({ k: d.kind, x: d.x, y: d.y, fw: d.w || 1, fh: d.h || 1 });
+      for (const q of map.shopProps || []) { const k = q.k || q.d; if (['campfire','torch','brazier','forge','hearth','oven','candles'].includes(k)) fires.push({ k, x: q.x, y: q.y, fw: q.fw || q.w || 1, fh: q.fh || q.h || 1 }); }
+      const FIREK = { campfire: 1, torch: 1, brazier: 1, forge: 1, hearth: 1, oven: 1, candles: 1 };
+      const BADK = { lantern: 1, lamp: 1, sign: 1, stall: 1, well: 1, window: 1, altar: 1, coal: 1, displayCase: 1 };
+      const hit = (e) => fires.some((p) => p.k === e.k && e.x >= p.x - 0.05 && e.x <= p.x + p.fw + 0.05 && e.y >= p.y - 0.05 && e.y <= p.y + p.fh + 0.05);
+      const emit = [...S.warm, ...S.embers, ...S.smokes, ...(L.flames || []), ...(L.embers || [])];
+      const miss = emit.filter((e) => e.k && (!FIREK[e.k] || !hit(e)));
+      const badK = emit.filter((e) => e.k && BADK[e.k]);
+      // water: sparks in a body share direction
+      const by = {}; for (const q of S.spark) (by[q.body] || (by[q.body] = [])).push(q);
+      let badD = 0, nB = 0;
+      for (const arr of Object.values(by)) {
+        if (arr.length < 2) continue; nB++;
+        const ax = arr[0].fx, ay = arr[0].fy;
+        for (const q of arr) { const dot = q.fx * ax + q.fy * ay, n1 = Math.hypot(q.fx, q.fy), n2 = Math.hypot(ax, ay); const ang = Math.acos(Math.max(-1, Math.min(1, dot / (n1 * n2 || 1)))); if (ang > 8 * Math.PI / 180) badD++; }
+      }
+      return { miss: miss.length, missK: miss.slice(0, 3).map((e) => e.k), badK: badK.length, flies: L.flies, glowDrawn: L.glows, winDrawn: L.windows, night, badD, nB };
+    }, night);
+    nCheck++;
+    if (r.miss) badFire++; if (r.badK) badKind++;
+    if (!night && r.flies) dayFlies++;
+    if (!night && (r.glowDrawn || r.winDrawn)) dayGlow++;
+    if (r.nB) { wetBodies += r.nB; dirSamples++; if (r.badD) badDir++; }
+  }
+}
+check('flames/embers only sit on real fire props (many seeds, day+night)', badFire === 0, `bad maps=${badFire} of ${nCheck}`);
+check('no flames on window/lamp/sign/stall/well kinds', badKind === 0, `bad maps=${badKind}`);
+check('zero fireflies/pollen drawn by day', dayFlies === 0, `day-fly maps=${dayFlies}`);
+check('windows/lanterns/signs/stalls emit no glow by day', dayGlow === 0, `day-glow maps=${dayGlow}`);
+check('water highlight streaks in a body share one direction (≤8°)', badDir === 0 && wetBodies >= 4, `bad bodies=${badDir}, checked ${wetBodies}`);
+
 
 // ---- determinism
 await load(p, 'town', 'ANIMTOWN'); const s1 = await p.evaluate(() => JSON.stringify(window.DM.Anim.sources()));
@@ -161,6 +217,45 @@ const nh = () => p.evaluate(() => { const c = document.getElementById('cNight'),
 const nOn = await nh(); await p.evaluate(() => window.DM.Anim.set(0)); await p.waitForTimeout(150); const nOff = await nh(); await p.evaluate(() => window.DM.Anim.set(2));
 check('night overlay drops its static fireflies while the animation drives them', nOn !== nOff);
 await p.evaluate(() => window.DM.Night.set(false));
+
+// ---- no blank frames across zoom, pan, governor step, night toggle, mode change
+await p.setViewportSize({ width: 390, height: 844 }); await p.evaluate(() => window.dispatchEvent(new Event('resize')));
+await load(p, 'town', 'ANIMTOWN'); await p.evaluate(() => { window.DM.Night.set(true); window.DM.Anim.set(2, { quiet: true }); window.__mf.fit(); });
+await p.waitForTimeout(400);
+const blanks = await p.evaluate(async () => {
+  const A = window.DM.Anim, v = window.__mf.view, apply = () => { document.getElementById('stage').style.transform = `translate(${v.x}px,${v.y}px) scale(${v.s})`; };
+  const snap = () => {
+    const c = A.canvas, x = A.ctx; if (!c || !c.width || !x) return { nz: 0, frac: 0, w: 0, k: A.K, q: A.q };
+    const d = x.getImageData(0, 0, c.width, c.height).data; let nz = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 8) nz++;
+    return { nz, frac: nz / (c.width * c.height), w: c.width, k: A.K, q: A.q, night: !!window.DM.Night.on, mode: A.mode };
+  };
+  const readings = [];
+  const act = (fn) => { fn(); A.update({ redraw: true }); readings.push(snap()); };
+  await new Promise((res) => {
+    let n = 0;
+    const f = (t) => {
+      readings.push(snap()); n++;
+      if (n === 8) act(() => { v.s *= 2.2; apply(); });
+      if (n === 16) act(() => { v.s *= 0.35; apply(); });
+      if (n === 24) act(() => { A.q = 2; });
+      if (n === 32) act(() => { v.x -= 70; v.y -= 30; apply(); });
+      if (n === 40) act(() => window.DM.Night.set(false));
+      if (n === 50) act(() => window.DM.Night.set(true));
+      if (n === 58) act(() => A.set(1, { quiet: true }));
+      if (n === 66) act(() => A.set(2, { quiet: true }));
+      if (n < 80) requestAnimationFrame(f); else res();
+    };
+    requestAnimationFrame(f);
+  });
+  const drops = [];
+  for (let i = 1; i < readings.length; i++) {
+    const a = readings[i - 1], b = readings[i];
+    if (a.frac > 0.008 && b.frac < 0.0004) drops.push({ i, from: a, to: b });
+  }
+  return { n: readings.length, drops: drops.length, sample: drops.slice(0, 3), minFrac: Math.min(...readings.map((r) => r.frac)), maxFrac: Math.max(...readings.map((r) => r.frac)) };
+});
+check('no blank animation frames across zoom/pan/governor/night/mode changes', blanks.drops === 0 && blanks.minFrac > 0, JSON.stringify(blanks));
 
 // ---- visibility: mean frame-to-frame pixel change of the composited map (what you actually see), 0.1 s apart.
 // BASE_V1 = the same measurement on the old v1 animation (commit 7781f0f, "not really noticeable"); Strong must beat it by a wide margin.
