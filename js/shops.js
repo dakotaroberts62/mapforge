@@ -447,6 +447,7 @@
       syncBtns();
     },
     onMapLoad() { hideCard(); redraw(); },
+    onRecover() { redraw(); },
     onModeChange() { redrawLabels(); },
     onBuildState(st) { st.shopLabels = N.mode; },
     onRemoteState(m) { if (N.api && N.api.ROLE !== 'dm' && MODES.includes(m.shopLabels) && m.shopLabels !== N.mode) { N.mode = m.shopLabels; redrawLabels(); } },

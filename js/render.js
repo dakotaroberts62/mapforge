@@ -589,7 +589,28 @@
     for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), false);
   }
 
-  DM.cellPx = (map) => Math.min(64, Math.floor(3200 / map.w));
+  /* Canvas memory budget. A Large town at 64-ish px/cell is a 3200x1800 canvas (23 MB) and the app keeps several of
+     those alive (map, grid, decor, shops + the painted-map cache). Android Chrome silently blanks canvases once the
+     page passes its canvas-memory limit, so on phones / low-RAM devices every full-map layer is capped to
+     DM.pxBudget backing pixels. DM.pxCap is the self-tuning cap: app.js lowers it when a layer comes back blank. */
+  DM.lowMem = (() => {
+    try {
+      const m = /[?&#]lowmem=([01])/.exec(location.href); if (m) return m[1] === '1';
+      const nv = navigator;
+      if (/Android|iPhone|iPad|iPod|Mobile/i.test(nv.userAgent || '')) return true;
+      if (nv.deviceMemory && nv.deviceMemory <= 4) return true;
+      return !!(nv.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 900);
+    } catch (e) { return false; }
+  })();
+  DM.pxBudget = DM.lowMem ? 3.5e6 : 0; // max backing pixels per full-map layer (0 = unlimited)
+  DM.pxCap = 0;                         // runtime override set by the blank-layer recovery (smaller wins)
+  try { const v = +localStorage.getItem('mapforge-pxcap'); if (v > 0 && DM.lowMem) DM.pxCap = v; } catch (e) { /* ignore */ }
+  DM.cellPx = (map) => {
+    let cp = Math.min(64, Math.floor(3200 / map.w));
+    const b = Math.min(DM.pxBudget || Infinity, DM.pxCap || Infinity);
+    if (b < Infinity) cp = Math.min(cp, Math.max(10, Math.floor(Math.sqrt(b / (map.w * map.h)))));
+    return cp;
+  };
 
   DM.render = function (map, canv) {
     const cp = DM.cellPx(map);

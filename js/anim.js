@@ -555,6 +555,7 @@
       syncButtons();
     },
     onMapLoad() { A.src = null; A.sig = ''; A.region = null; A.q = 0; A.fpsLevel = 0; update({ redraw: true }); },
+    onRecover() { A.src = null; A.sig = ''; A.region = null; update({ redraw: true }); },
     onBuildState(st) { st.anim = A.mode; },
     onRemoteState(m) {
       if (!A.api || A.api.ROLE === 'dm') return;

@@ -988,11 +988,11 @@
 
   /* ---------- terrain cache: the painted map (terrain + props + lighting) and its grid, keyed by the map's own data
      + quality. Re-loading the same seed (back button, TV re-sync, toggling back to a previous map) is a blit. ---------- */
-  const CACHE_N = 3; // entries (each Large entry = 2 x 3200x1800 canvases ~ 46 MB)
+  const CACHE_N = DM.lowMem ? 1 : 3; // entries (phones: 1 - Android blanks canvases past its memory limit) (each Large entry = 2 x 3200x1800 canvases ~ 46 MB)
   const tcache = [];
   function cacheKey(map, q) {
     let h = 2166136261;
-    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q;
+    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q + '|cp' + DM.cellPx(map);
     const mix = (v) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); };
     for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
     const tl = map.tiles || [];
@@ -1007,6 +1007,7 @@
     const e = tcache.splice(i, 1)[0]; tcache.push(e); return e;
   }
   function cachePut(key, canv, info) {
+    if (DM.lowMem) { DM.paintedClearCache(); DM.paintedReleasePool(); } // free the old entry + scratch layers BEFORE allocating the copy
     const main = document.createElement('canvas'), grid = document.createElement('canvas');
     main.width = canv.main.width; main.height = canv.main.height; main.getContext('2d').drawImage(canv.main, 0, 0);
     grid.width = canv.grid.width; grid.height = canv.grid.height; grid.getContext('2d').drawImage(canv.grid, 0, 0);
@@ -1035,7 +1036,9 @@
       DM.lastRenderMs = ms; DM.lastRenderCached = true;
       return Object.assign({}, hit.info, { ms, cached: true });
     }
-    try { info = paint(map, canv, q); } catch (e) { console.error('painted renderer failed, using classic', e); return classic(map, canv); }
+    if (DM.lowMem) { DM.paintedClearCache(); DM.paintedReleasePool(); } // phones: nothing from the previous map stays allocated while the new one paints
+    try { info = paint(map, canv, q); } catch (e) { console.error('painted renderer failed, using classic', e); DM.paintedReleasePool(); return classic(map, canv); }
+    if (DM.lowMem) DM.paintedReleasePool();
     // grid: classic draws it on canv.grid; reuse by rendering classic grid only
     classicGrid(map, canv, info.cp);
     if (DM.paintedCache !== false) cachePut(key, canv, info);

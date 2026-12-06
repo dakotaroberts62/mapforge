@@ -215,6 +215,7 @@
       syncButtons();
     },
     onMapLoad() { N.sig = ''; redraw(true); },
+    onRecover() { N.sig = ''; redraw(true); },
     onBuildState(st) { st.night = !!N.on; if (N.on) redraw(false); },
     onRemoteState(m) {
       if (N.api && N.api.ROLE !== 'dm' && typeof m.night === 'boolean' && m.night !== N.on) { N.on = m.night; N.sig = ''; }

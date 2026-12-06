@@ -199,6 +199,7 @@
       else setItems(U.auto ? D.scatter(map) : [], false);
       if (U.editing) buildStrip();
     },
+    onRecover() { U.light = undefined; redraw(); },
     onModeChange({ pv, mirror }) { if ((pv || mirror) && U.editing) stopEdit(); },
     onSaveRecord(rec) { if (U.edited) rec.decor = D.encode(U.items); },
     keepRecord() { return U.edited; },

@@ -126,6 +126,77 @@
     return [(clientX - r.left - view.x) / view.s / info.cp, (clientY - r.top - view.y) / view.s / info.cp];
   }
 
+  /* ------------------------------------------------------------ canvas guard (black-map protection)
+     Android Chrome drops canvas backing stores once a page passes its canvas-memory limit: the map layers come back
+     transparent and the dark stage shows through ("black map") while the tiny animation layer still draws.
+     renderMap() renders with escalating fallbacks and checks the result; guardCheck() re-verifies after every load,
+     when the tab comes back to the foreground, and on contextlost/contextrestored; recoverLayers() redraws everything. */
+  const guardLog = [];
+  function layerAlive(c) {
+    try {
+      if (!c || !c.width || !c.height) return false;
+      const s = document.createElement('canvas'); s.width = 16; s.height = 9;
+      const g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0, 16, 9);
+      const d = g.getImageData(0, 0, 16, 9).data; let a = 0;
+      for (let i = 3; i < d.length; i += 4) a += d[i];
+      s.width = s.height = 0;
+      return a / (16 * 9 * 255) > 0.5; // a drawn map is fully opaque; a dropped backing store is fully transparent
+    } catch (e) { return true; } // can't tell -> assume fine
+  }
+  function freeCanvasMemory() {
+    try { if (DM.paintedClearCache) DM.paintedClearCache(); if (DM.paintedReleasePool) DM.paintedReleasePool(); } catch (e) { /* ignore */ }
+    try { if (DM.ShopsArt && DM.ShopsArt.clear) DM.ShopsArt.clear(); } catch (e) { /* ignore */ }
+  }
+  function lowerPxCap(f) {
+    const cur = DM.pxCap || DM.pxBudget || (info ? info.W * info.H : 3.5e6);
+    DM.pxCap = Math.max(0.8e6, Math.floor(cur * f));
+    if (DM.lowMem) { try { localStorage.setItem('mapforge-pxcap', String(DM.pxCap)); } catch (e) { /* ignore */ } }
+  }
+  // attempt 0: normal render; 1: free all caches + smaller canvases; 2: classic renderer, smaller again. Never throws.
+  function renderMap(m, first) {
+    let inf = null;
+    for (let attempt = first || 0; attempt < 3; attempt++) {
+      try {
+        if (attempt >= 1) { freeCanvasMemory(); lowerPxCap(attempt === 1 ? 0.6 : 0.6); console.warn('[mapforge] map layer was blank, redrawing smaller (attempt ' + attempt + ')'); }
+        inf = (attempt === 2 && DM.renderClassic ? DM.renderClassic : DM.render)(m, { main: cMain, grid: cGrid });
+        if (layerAlive(cMain)) return inf;
+      } catch (e) { console.warn('[mapforge] render failed', e); }
+    }
+    if (inf) return inf;
+    throw new Error('map could not be drawn');
+  }
+  function recoverLayers(why) {
+    if (!map) return false;
+    const now = Date.now(); while (guardLog.length && now - guardLog[0] > 15000) guardLog.shift();
+    if (guardLog.length >= 3) return false; // don't thrash
+    guardLog.push(now);
+    try {
+      freeCanvasMemory();
+      info = renderMap(map, 1); layoutStage();
+      ext('onRecover', { map, info, role: ROLE, why });
+      drawFog(); renderTokens();
+      toast('Map redrawn after the browser dropped it');
+      return true;
+    } catch (e) { console.error(e); return false; }
+  }
+  function guardCheck(why) {
+    if (!map || !info || $('loading').classList.contains('on')) return true;
+    attachGuard();
+    if (layerAlive(cMain)) return true;
+    return recoverLayers(why || 'blank');
+  }
+  function attachGuard() {
+    for (const c of document.querySelectorAll('#stage canvas')) {
+      if (c.__guard) continue; c.__guard = true;
+      c.addEventListener('contextlost', (ev) => { ev.preventDefault(); setTimeout(() => { if (c.width && !layerAlive(cMain)) recoverLayers('contextlost'); }, 400); });
+      c.addEventListener('contextrestored', () => { setTimeout(() => guardCheck('contextrestored'), 50); if (c !== cMain) setTimeout(() => ext('onRecover', { map, info, role: ROLE, why: 'contextrestored' }), 60); });
+    }
+  }
+  function scheduleGuard() { setTimeout(() => guardCheck('after-load'), 250); setTimeout(() => guardCheck('after-load'), 1800); }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => guardCheck('visible'), 150); });
+  window.addEventListener('pageshow', () => setTimeout(() => guardCheck('pageshow'), 150));
+  DM.guard = { alive: layerAlive, check: guardCheck, recover: recoverLayers, free: freeCanvasMemory };
+
   /* ------------------------------------------------------------ map load */
   let loadSeq = 0;
   function loadMap(type, size, seed, opts) {
@@ -134,9 +205,10 @@
     $('loading').classList.add('on');
     setTimeout(() => {
       if (mySeq !== loadSeq) return;
+      try {
       map = DM.generate(type, size, seed);
       S.type = type; S.size = size; S.seed = map.seed; curKey = keyOf(type, size, map.seed);
-      info = DM.render(map, { main: cMain, grid: cGrid });
+      info = renderMap(map);
       layoutStage();
       S.fog = DM.Fog.create(map); S.tokens = []; S.sel = null;
       let rec = null;
@@ -150,6 +222,8 @@
       updateUI(); saveSettings();
       try { history.replaceState(null, '', `#t=${type}&s=${size}&seed=${encodeURIComponent(map.seed)}${DM.hashExtra ? DM.hashExtra() : ''}`); } catch (e) { /* file:// */ }
       publish(true);
+      scheduleGuard();
+      } catch (e) { console.error(e); $('loading').classList.remove('on'); toast('That map could not be drawn on this device - try a smaller size'); }
       if (opts.done) opts.done();
     }, 30);
   }
@@ -538,11 +612,11 @@
       $('loading').classList.add('on');
       setTimeout(() => {
         map = DM.generate(m.type, m.size, m.seed); curKey = key; S.type = m.type; S.size = m.size; S.seed = map.seed;
-        info = DM.render(map, { main: cMain, grid: cGrid }); layoutStage();
+        try { info = renderMap(map); } catch (e) { console.error(e); } layoutStage();
         S.fog = DM.Fog.create(map); els.forEach((el) => el.remove()); els.clear();
         ext('onMapLoad', { map, info, rec: null, role: ROLE });
         cGrid.style.display = S.grid ? 'block' : 'none';
-        finish(); $('loading').classList.remove('on');
+        finish(); $('loading').classList.remove('on'); scheduleGuard();
         if (pending) { const p = pending; pending = null; applyRemote(p); }
       }, 20);
     } else if (!$('loading').classList.contains('on')) finish();
