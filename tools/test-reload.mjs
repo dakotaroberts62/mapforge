@@ -26,11 +26,14 @@ const load = (t, s, seed) => p.evaluate(([t, s, seed]) => new Promise((r) => win
 const probe = (id) => p.evaluate((id) => { const c = document.getElementById(id); if (!c || !c.width) return { w: 0, mean: 0, opaque: 0 }; const x = document.createElement('canvas'); x.width = 64; x.height = 36; const g = x.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0, 64, 36); const d = g.getImageData(0, 0, 64, 36).data; let a = 0, o = 0; for (let i = 3; i < d.length; i += 4) { a += d[i]; if (d[i] > 247) o++; } return { w: c.width, mean: a / (64 * 36 * 255), opaque: o / (64 * 36) }; }, id);
 const live = async () => { await cdp.send('HeapProfiler.collectGarbage'); return p.evaluate(() => window.__live()); };
 const setNight = (on) => p.evaluate((on) => { const n = window.DM.Night; if (n && n.on !== on) document.getElementById('btnNight').click(); }, on);
+// what is actually ON SCREEN (compositor output, not canvas contents): fraction of non-dark pixels in the map area of a real screenshot
+const shown = async () => { const buf = await p.screenshot({ clip: { x: 0, y: 55, width: 412, height: 420 } }); return p.evaluate(async (b64) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = document.createElement('canvas'); c.width = 82; c.height = 84; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, 82, 84); const d = g.getImageData(0, 0, 82, 84).data; let n = 0; for (let i = 0; i < d.length; i += 4) if ((d[i] + d[i + 1] + d[i + 2]) / 3 > 40) n++; return n / (82 * 84); }, buf.toString('base64')); };
 const MB = (px) => (px * 4 / 1048576).toFixed(0) + ' MB';
 
 // ---- the user's exact case first: Town Large HZXT6D
 await load('town', 'large', 'HZXT6D');
 const first = await probe('cMain'); const info0 = await p.evaluate(() => ({ cp: window.__mf.info.cp, W: window.__mf.info.W, H: window.__mf.info.H, shops: (window.__mf.map.shops || []).length }));
+check('phone: big static layers are CPU-backed (cannot be discarded with GPU memory), desktop is not', await p.evaluate(() => ['cMain', 'cGrid', 'cDecor', 'cShops'].every((id) => document.getElementById(id).__soft === true)));
 check('HZXT6D large town: map layer is opaque on first load', first.opaque > 0.97, JSON.stringify(first));
 check('phone canvas cap: a Large map layer is <= 3.6M px (was 5.76M)', info0.W * info0.H <= 3.6e6 && info0.cp >= 24, JSON.stringify(info0));
 const base = await live();
@@ -51,6 +54,7 @@ for (const night of [false, true]) {
     const inf = await p.evaluate(() => ({ night: document.body.classList.contains('night'), shops: (window.__mf.map.shops || []).length, anim: window.DM.Anim.mode }));
     const ok = m.opaque > 0.97 && L * 4 / 1048576 < 200 && (!inf.night || n.mean < 0.97) && (t !== 'town' || !inf.shops || sh.mean > 0.001) && inf.anim === 2;
     if (!ok) bad.push(`${t}/${s}/${seed} night=${night} main=${m.opaque.toFixed(2)} nightMean=${n.mean.toFixed(2)} shops=${sh.mean.toFixed(3)} live=${MB(L)}`);
+    if (i % 4 === 0) { const sh = await shown(); if (sh < 0.12) bad.push(`${t}/${s}/${seed} night=${night} SCREEN looks black: lit fraction ${sh.toFixed(2)}`); }
     rows.push(`${t}/${s}`);
   }
 }
@@ -73,6 +77,19 @@ await p.selectOption('#saved', { index: await p.evaluate(() => [...document.getE
 await ready(p); await p.waitForTimeout(700);
 const sv = await p.evaluate(() => ({ seed: window.__mf.S.seed, toks: window.__mf.S.tokens.length }));
 check('Saved maps dropdown loads HZXT6D with its token, map layer opaque', hasOpt && sv.seed === 'HZXT6D' && sv.toks === 1 && (await probe('cMain')).opaque > 0.97, JSON.stringify(sv));
+
+// ---- camera / view transform: a bad camera (NaN, zero, off-screen, left over from another map) is fixed on load and by the watchdog
+const onScreen = () => p.evaluate(() => window.DM.guard.viewOk());
+for (const [label, bad] of [['NaN scale', { s: NaN }], ['zero scale', { s: 0 }], ['Infinity offset', { x: Infinity }], ['far off-screen', { x: 5e5, y: -5e5 }], ['tiny scale', { s: 0.0005 }]]) {
+  await p.evaluate((bad) => { Object.assign(window.__mf.view, bad); window.__mf.view.user = true; document.getElementById('stage').style.transform = `translate(${window.__mf.view.x}px,${window.__mf.view.y}px) scale(${window.__mf.view.s})`; }, bad);
+  const was = await onScreen();
+  await p.evaluate(() => window.DM.guard.check('test')); await p.waitForTimeout(400);
+  check(`bad camera (${label}) is detected and the map is fitted back on screen`, !was && await onScreen() && (await shown()) > 0.12);
+}
+// a pinch/pan'd camera from the previous map never survives loading another map
+await p.evaluate(() => { Object.assign(window.__mf.view, { s: 3, x: -2000, y: -900, user: true }); });
+await load('dungeon', 'small', 'CAM1');
+check('loading a map resets the camera to fit-to-screen', await p.evaluate(() => { const v = window.__mf.view; return !v.user && Math.abs(v.s - v.fitS) < 1e-6; }) && (await shown()) > 0.12);
 
 // ---- fault injection
 const alive = () => p.evaluate(() => window.DM.guard.alive(document.getElementById('cMain')));

@@ -602,7 +602,11 @@
       return !!(nv.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 900);
     } catch (e) { return false; }
   })();
-  DM.pxBudget = DM.lowMem ? 3.5e6 : 0; // max backing pixels per full-map layer (0 = unlimited)
+  /* phones: the big static layers (map, grid, decor, shops, night) get CPU-backed canvases (willReadFrequently). A GPU-backed
+     canvas lives in GPU memory that Android may discard under pressure (-> a blank layer); a CPU canvas can't be discarded
+     and the compositor just uploads its bitmap. Must run before the canvas's first getContext call. */
+  DM.soft = (c) => { if (DM.lowMem && c && !c.__soft) { c.__soft = true; try { c.getContext('2d', { willReadFrequently: true }); } catch (e) { /* ignore */ } } return c; };
+  DM.pxBudget = DM.lowMem ? 2.8e6 : 0; // max backing pixels per full-map layer (0 = unlimited)
   DM.pxCap = 0;                         // runtime override set by the blank-layer recovery (smaller wins)
   try { const v = +localStorage.getItem('mapforge-pxcap'); if (v > 0 && DM.lowMem) DM.pxCap = v; } catch (e) { /* ignore */ }
   DM.cellPx = (map) => {

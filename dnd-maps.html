@@ -448,6 +448,100 @@ body.decor-edit #tokBar{display:none}
 
 </script>
 <script>
+/* MapForge build id + on-device diagnostics.
+   - DM.BUILD is shown next to "Controls" so you can see which build a phone is really running (it must match sw.js CACHE).
+   - Tap that label (or open the page with #debug) for a readout of layers / view / service worker / recent errors, plus
+     "Redraw map" and "Reset app" (unregisters the service worker, clears its caches, reloads - the cure for a stuck old build). */
+(function (g) {
+  'use strict';
+  const DM = (g.DM = g.DM || {});
+  DM.BUILD = 'v1-23';
+  const recent = (DM.recentLog = []);
+  const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
+  for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }
+  g.addEventListener('error', (e) => keep('uncaught', [e.message]));
+  g.addEventListener('unhandledrejection', (e) => keep('rejection', [e.reason]));
+
+  const $ = (id) => document.getElementById(id);
+  async function swInfo() {
+    const out = { supported: 'serviceWorker' in navigator };
+    if (!out.supported) return out;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      out.controlled = !!navigator.serviceWorker.controller;
+      out.active = reg && reg.active ? reg.active.state : 'none'; out.waiting = !!(reg && reg.waiting); out.installing = !!(reg && reg.installing);
+      out.caches = (await caches.keys()).join(',');
+      const r = await fetch('sw.js', { cache: 'no-store' }); const m = /const CACHE = '([^']+)'/.exec(await r.text()); out.server = m ? m[1] : '?';
+    } catch (e) { out.err = String(e.message || e); }
+    return out;
+  }
+  function alphaOf(c) {
+    try {
+      if (!c || !c.width) return '-';
+      const s = document.createElement('canvas'); s.width = 16; s.height = 9; const x = s.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, 16, 9);
+      const d = x.getImageData(0, 0, 16, 9).data; let a = 0, l = 0; for (let i = 0; i < d.length; i += 4) { a += d[i + 3]; l += (d[i] + d[i + 1] + d[i + 2]) / 3; }
+      return 'a' + (a / (144 * 255)).toFixed(2) + ' L' + Math.round(l / 144);
+    } catch (e) { return 'err'; }
+  }
+  async function report() {
+    const mf = g.__mf || {}, v = mf.view || {}, info = mf.info || {}, S = mf.S || {};
+    const vp = $('viewport'), st = $('stage'), vr = vp && vp.getBoundingClientRect(), sr = st && st.getBoundingClientRect();
+    const L = [];
+    L.push(`build ${DM.BUILD}   page ${new Date().toLocaleTimeString()}`);
+    const sw = await swInfo();
+    L.push(`service worker: ${sw.supported ? `controlled=${sw.controlled} active=${sw.active} waiting=${sw.waiting} installing=${sw.installing}` : 'none'}`);
+    L.push(`server build: ${sw.server || '?'}   cache: ${sw.caches || '-'}${sw.server && sw.server !== 'mapforge-' + DM.BUILD ? '   << OLD BUILD, tap Reset app' : '   (up to date)'}`);
+    L.push(`device: ${innerWidth}x${innerHeight} @${devicePixelRatio} mem=${navigator.deviceMemory || '?'}GB lowMem=${DM.lowMem} budget=${DM.pxBudget} cap=${DM.pxCap}`);
+    L.push(`UA: ${navigator.userAgent.slice(0, 120)}`);
+    L.push(`map: ${S.type}/${S.size}/${S.seed}  ${info.W}x${info.H} cp=${info.cp}  fog=${S.fog ? S.fog.on : '?'}  night=${document.body.classList.contains('night')}  anim=${DM.Anim ? DM.Anim.mode : '-'}  grid=${S.grid}`);
+    L.push(`view: s=${(+v.s).toFixed(3)} x=${Math.round(v.x)} y=${Math.round(v.y)} fitS=${(+v.fitS).toFixed(3)} user=${v.user}  transform=${st && st.style.transform}`);
+    if (vr && sr) L.push(`viewport ${Math.round(vr.width)}x${Math.round(vr.height)}  stage on screen ${Math.round(sr.left)},${Math.round(sr.top)} ${Math.round(sr.width)}x${Math.round(sr.height)}`);
+    L.push('layers (backing / css / display / pixels):');
+    for (const c of document.querySelectorAll('#stage canvas')) {
+      const cs = getComputedStyle(c);
+      L.push(` ${c.id.padEnd(9)} ${c.width}x${c.height} / ${c.style.width || '-'} / ${cs.display} op${cs.opacity} / ${alphaOf(c)}`);
+    }
+    L.push('guard: ' + (DM.guardEvents || []).join(' | '));
+    L.push('recent: ' + (recent.length ? '\n  ' + recent.join('\n  ') : 'none'));
+    return L.join('\n');
+  }
+  async function show() {
+    let box = $('diagBox');
+    if (!box) {
+      box = document.createElement('div'); box.id = 'diagBox';
+      box.style.cssText = 'position:fixed;inset:8px;z-index:9999;background:rgba(8,6,4,.96);color:#e8dcc0;border:1px solid #c9a24a;border-radius:10px;padding:10px;font:11px/1.35 ui-monospace,Menlo,monospace;overflow:auto;white-space:pre-wrap;word-break:break-all';
+      box.innerHTML = '<div id="diagBtns" style="position:sticky;top:0;display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div><div id="diagTxt"></div>';
+      document.body.appendChild(box);
+      const add = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'padding:8px 10px;border-radius:8px;border:1px solid #c9a24a;background:#2a2012;color:#ffd36b;font:600 12px system-ui'; b.onclick = f; box.firstChild.appendChild(b); };
+      add('Refresh', () => show());
+      add('Redraw map', () => { try { DM.guard && DM.guard.recover('manual'); } catch (e) { /* ignore */ } setTimeout(show, 600); });
+      add('Reset app', DM.resetApp);
+      add('Close', () => box.remove());
+    }
+    box.querySelector('#diagTxt').textContent = 'Collecting…'; box.querySelector('#diagTxt').textContent = await report();
+  }
+  DM.resetApp = async () => {
+    try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map((r) => r.unregister())); } catch (e) { /* ignore */ }
+    try { const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch (e) { /* ignore */ }
+    location.reload();
+  };
+  DM.diag = { show, report };
+
+  (DM.ext = DM.ext || []).push({
+    name: 'diag',
+    init() {
+      const t = $('panelTitle'); if (!t) return;
+      const tag = document.createElement('span'); tag.id = 'buildTag'; tag.textContent = DM.BUILD; tag.setAttribute('role', 'button'); tag.title = 'Build version - tap for diagnostics';
+      tag.style.cssText = 'margin-left:8px;padding:2px 7px;border-radius:9px;border:1px solid rgba(201,162,74,.5);color:#c9a24a;font:600 11px system-ui;opacity:.85';
+      tag.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); show(); });
+      t.appendChild(tag);
+      if (/debug/.test(location.hash)) setTimeout(show, 800);
+    },
+  });
+})(window);
+
+</script>
+<script>
 /* MapForge – procedural map generators */
 (function (g) {
   'use strict';
@@ -2303,7 +2397,11 @@ body.decor-edit #tokBar{display:none}
       return !!(nv.maxTouchPoints > 1 && matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 900);
     } catch (e) { return false; }
   })();
-  DM.pxBudget = DM.lowMem ? 3.5e6 : 0; // max backing pixels per full-map layer (0 = unlimited)
+  /* phones: the big static layers (map, grid, decor, shops, night) get CPU-backed canvases (willReadFrequently). A GPU-backed
+     canvas lives in GPU memory that Android may discard under pressure (-> a blank layer); a CPU canvas can't be discarded
+     and the compositor just uploads its bitmap. Must run before the canvas's first getContext call. */
+  DM.soft = (c) => { if (DM.lowMem && c && !c.__soft) { c.__soft = true; try { c.getContext('2d', { willReadFrequently: true }); } catch (e) { /* ignore */ } } return c; };
+  DM.pxBudget = DM.lowMem ? 2.8e6 : 0; // max backing pixels per full-map layer (0 = unlimited)
   DM.pxCap = 0;                         // runtime override set by the blank-layer recovery (smaller wins)
   try { const v = +localStorage.getItem('mapforge-pxcap'); if (v > 0 && DM.lowMem) DM.pxCap = v; } catch (e) { /* ignore */ }
   DM.cellPx = (map) => {
@@ -6202,7 +6300,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     init(api) {
       U.api = api;
       DM.decorItems = () => U.items; // read-only access for night.js light sources
-      const c = (U.canvas = document.createElement('canvas')); c.id = 'cDecor';
+      const c = (U.canvas = document.createElement('canvas')); c.id = 'cDecor'; DM.soft(c);
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') buildPanel();
     },
@@ -7139,7 +7237,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     name: 'shops',
     init(api) {
       N.api = api;
-      const c = (N.canvas = document.createElement('canvas')); c.id = 'cShops'; c.setAttribute('aria-hidden', 'true'); c.style.display = 'none';
+      const c = (N.canvas = document.createElement('canvas')); c.id = 'cShops'; DM.soft(c); c.setAttribute('aria-hidden', 'true'); c.style.display = 'none';
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') {
         try { N.mode = localStorage.getItem('mf.shoplabels') || 'off'; if (!MODES.includes(N.mode)) N.mode = 'off'; } catch (e) { N.mode = 'off'; }
@@ -7376,7 +7474,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     name: 'night',
     init(api) {
       N.api = api;
-      const c = (N.canvas = document.createElement('canvas')); c.id = 'cNight'; c.style.display = 'none';
+      const c = (N.canvas = document.createElement('canvas')); c.id = 'cNight'; DM.soft(c); c.style.display = 'none';
       c.setAttribute('aria-hidden', 'true');
       api.stage.insertBefore(c, api.tokLayer); // after map/grid/decor, under tokens and fog
       if (api.ROLE === 'dm') {
@@ -8076,6 +8174,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   document.body.className = ROLE === 'player' ? 'role-player pv no-state' : 'role-dm';
 
   const vp = $('viewport'), stage = $('stage'), cMain = $('cMain'), cGrid = $('cGrid'), cFog = $('cFog'), tokLayer = $('tokLayer');
+  DM.soft(cMain); DM.soft(cGrid); // phones: CPU-backed big layers (see render.js)
   const TYPE_NAMES = DM.TYPES;
   const SIZE_NAMES = { small: 'Small', medium: 'Medium', large: 'Large' };
   const PEEK_H = 64;
@@ -8147,7 +8246,11 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   const vpSize = () => { const r = vp.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, t: r.top }; };
 
   /* ------------------------------------------------------------ view */
-  function applyView() { stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`; }
+  function viewSane() { return Number.isFinite(view.s) && view.s > 0 && Number.isFinite(view.x) && Number.isFinite(view.y); }
+  function applyView() {
+    if (!viewSane() && info) { view.user = false; fit(); return; } // NaN / 0 / Infinity camera -> fit to screen
+    stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`;
+  }
   function clampView() {
     if (!info) return;
     const { w, h } = vpSize(), m = 70;
@@ -8155,10 +8258,12 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     view.x = Math.min(w - m, Math.max(m - mw, view.x));
     view.y = Math.min(h - m, Math.max(m - mh, view.y));
   }
+  let fitRetry = 0;
   function fit(rect) {
     if (!info) return;
     const { w, h } = vpSize();
-    if (w < 10 || h < 10) return;
+    if (w < 10 || h < 10) { if (fitRetry++ < 20) setTimeout(() => fit(rect), 120); return; } // viewport not laid out yet (Android toolbar / panel animation): try again, never leave a stale camera
+    fitRetry = 0;
     let rx = 0, ry = 0, rw = info.W, rh = info.H;
     if (rect) { rx = rect.x0 * info.W; ry = rect.y0 * info.H; rw = (rect.x1 - rect.x0) * info.W; rh = (rect.y1 - rect.y0) * info.H; }
     const pad = ROLE === 'player' || S.mirror ? 1 : 0.97;
@@ -8239,6 +8344,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (guardLog.length >= 3) return false; // don't thrash
     guardLog.push(now);
     try {
+      note('recover: ' + why);
       freeCanvasMemory();
       info = renderMap(map, 1); layoutStage();
       ext('onRecover', { map, info, role: ROLE, why });
@@ -8247,10 +8353,21 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       return true;
     } catch (e) { console.error(e); return false; }
   }
+  // the camera must leave the map on screen: not NaN/0, and the stage box must overlap the viewport
+  function viewOk() {
+    if (!viewSane()) return false;
+    const v = vp.getBoundingClientRect(), r = stage.getBoundingClientRect();
+    if (v.width < 10 || v.height < 10) return true;
+    const ox = Math.min(v.right, r.right) - Math.max(v.left, r.left), oy = Math.min(v.bottom, r.bottom) - Math.max(v.top, r.top);
+    return ox > 40 && oy > 40 && r.width > 40 && r.height > 20;
+  }
+  function note(m) { const a = DM.guardEvents || (DM.guardEvents = []); a.push(new Date().toLocaleTimeString() + ' ' + m); if (a.length > 8) a.shift(); }
   function guardCheck(why) {
     if (!map || !info || $('loading').classList.contains('on')) return true;
     attachGuard();
+    if (!viewOk()) { note('camera off-screen/invalid (' + (why || '') + ') -> fit'); view.user = false; fit(); }
     if (layerAlive(cMain)) return true;
+    note('map layer blank (' + (why || '') + ')');
     return recoverLayers(why || 'blank');
   }
   function attachGuard() {
@@ -8263,7 +8380,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   function scheduleGuard() { setTimeout(() => guardCheck('after-load'), 250); setTimeout(() => guardCheck('after-load'), 1800); }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => guardCheck('visible'), 150); });
   window.addEventListener('pageshow', () => setTimeout(() => guardCheck('pageshow'), 150));
-  DM.guard = { alive: layerAlive, check: guardCheck, recover: recoverLayers, free: freeCanvasMemory };
+  DM.guard = { viewOk, alive: layerAlive, check: guardCheck, recover: recoverLayers, free: freeCanvasMemory };
 
   /* ------------------------------------------------------------ map load */
   let loadSeq = 0;
@@ -8923,7 +9040,21 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (!seed) seed = DM.randomSeed();
     fillSaved();
     loadMap(type, size, seed);
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      // a new service worker (= new build) takes over -> reload ONCE so the page runs the new code instead of the old one it started with
+      let changes = navigator.serviceWorker.controller ? 1 : 0; // the first take-over of a never-controlled page (clients.claim) is not an update
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (changes++ === 0 || window.__swReloaded) return; window.__swReloaded = true;
+        let last = 0; try { last = +sessionStorage.getItem('mapforge-swreload') || 0; sessionStorage.setItem('mapforge-swreload', String(Date.now())); } catch (e) { /* ignore */ }
+        if (Date.now() - last < 15000) return; // never loop
+        note('new build took over -> reloading'); location.reload();
+      });
+      navigator.serviceWorker.register('sw.js', { scope: './' }).then((reg) => {
+        const upd = () => { try { reg.update(); } catch (e) { /* ignore */ } };
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') upd(); });
+        setInterval(upd, 30 * 60 * 1000);
+      }).catch(() => {});
+    }
   }
   g.__mf = { S, view, get map() { return map; }, get info() { return info; }, loadMap, addToken, commit, enterMirror, exitMirror, fit, applyRemote, buildState, fogEnable, tokenById, ext: EXT };
   boot();

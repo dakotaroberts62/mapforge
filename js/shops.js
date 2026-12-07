@@ -436,7 +436,7 @@
     name: 'shops',
     init(api) {
       N.api = api;
-      const c = (N.canvas = document.createElement('canvas')); c.id = 'cShops'; c.setAttribute('aria-hidden', 'true'); c.style.display = 'none';
+      const c = (N.canvas = document.createElement('canvas')); c.id = 'cShops'; DM.soft(c); c.setAttribute('aria-hidden', 'true'); c.style.display = 'none';
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') {
         try { N.mode = localStorage.getItem('mf.shoplabels') || 'off'; if (!MODES.includes(N.mode)) N.mode = 'off'; } catch (e) { N.mode = 'off'; }

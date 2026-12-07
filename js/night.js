@@ -202,7 +202,7 @@
     name: 'night',
     init(api) {
       N.api = api;
-      const c = (N.canvas = document.createElement('canvas')); c.id = 'cNight'; c.style.display = 'none';
+      const c = (N.canvas = document.createElement('canvas')); c.id = 'cNight'; DM.soft(c); c.style.display = 'none';
       c.setAttribute('aria-hidden', 'true');
       api.stage.insertBefore(c, api.tokLayer); // after map/grid/decor, under tokens and fog
       if (api.ROLE === 'dm') {

@@ -8,6 +8,7 @@
   document.body.className = ROLE === 'player' ? 'role-player pv no-state' : 'role-dm';
 
   const vp = $('viewport'), stage = $('stage'), cMain = $('cMain'), cGrid = $('cGrid'), cFog = $('cFog'), tokLayer = $('tokLayer');
+  DM.soft(cMain); DM.soft(cGrid); // phones: CPU-backed big layers (see render.js)
   const TYPE_NAMES = DM.TYPES;
   const SIZE_NAMES = { small: 'Small', medium: 'Medium', large: 'Large' };
   const PEEK_H = 64;
@@ -79,7 +80,11 @@
   const vpSize = () => { const r = vp.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, t: r.top }; };
 
   /* ------------------------------------------------------------ view */
-  function applyView() { stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`; }
+  function viewSane() { return Number.isFinite(view.s) && view.s > 0 && Number.isFinite(view.x) && Number.isFinite(view.y); }
+  function applyView() {
+    if (!viewSane() && info) { view.user = false; fit(); return; } // NaN / 0 / Infinity camera -> fit to screen
+    stage.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.s})`;
+  }
   function clampView() {
     if (!info) return;
     const { w, h } = vpSize(), m = 70;
@@ -87,10 +92,12 @@
     view.x = Math.min(w - m, Math.max(m - mw, view.x));
     view.y = Math.min(h - m, Math.max(m - mh, view.y));
   }
+  let fitRetry = 0;
   function fit(rect) {
     if (!info) return;
     const { w, h } = vpSize();
-    if (w < 10 || h < 10) return;
+    if (w < 10 || h < 10) { if (fitRetry++ < 20) setTimeout(() => fit(rect), 120); return; } // viewport not laid out yet (Android toolbar / panel animation): try again, never leave a stale camera
+    fitRetry = 0;
     let rx = 0, ry = 0, rw = info.W, rh = info.H;
     if (rect) { rx = rect.x0 * info.W; ry = rect.y0 * info.H; rw = (rect.x1 - rect.x0) * info.W; rh = (rect.y1 - rect.y0) * info.H; }
     const pad = ROLE === 'player' || S.mirror ? 1 : 0.97;
@@ -171,6 +178,7 @@
     if (guardLog.length >= 3) return false; // don't thrash
     guardLog.push(now);
     try {
+      note('recover: ' + why);
       freeCanvasMemory();
       info = renderMap(map, 1); layoutStage();
       ext('onRecover', { map, info, role: ROLE, why });
@@ -179,10 +187,21 @@
       return true;
     } catch (e) { console.error(e); return false; }
   }
+  // the camera must leave the map on screen: not NaN/0, and the stage box must overlap the viewport
+  function viewOk() {
+    if (!viewSane()) return false;
+    const v = vp.getBoundingClientRect(), r = stage.getBoundingClientRect();
+    if (v.width < 10 || v.height < 10) return true;
+    const ox = Math.min(v.right, r.right) - Math.max(v.left, r.left), oy = Math.min(v.bottom, r.bottom) - Math.max(v.top, r.top);
+    return ox > 40 && oy > 40 && r.width > 40 && r.height > 20;
+  }
+  function note(m) { const a = DM.guardEvents || (DM.guardEvents = []); a.push(new Date().toLocaleTimeString() + ' ' + m); if (a.length > 8) a.shift(); }
   function guardCheck(why) {
     if (!map || !info || $('loading').classList.contains('on')) return true;
     attachGuard();
+    if (!viewOk()) { note('camera off-screen/invalid (' + (why || '') + ') -> fit'); view.user = false; fit(); }
     if (layerAlive(cMain)) return true;
+    note('map layer blank (' + (why || '') + ')');
     return recoverLayers(why || 'blank');
   }
   function attachGuard() {
@@ -195,7 +214,7 @@
   function scheduleGuard() { setTimeout(() => guardCheck('after-load'), 250); setTimeout(() => guardCheck('after-load'), 1800); }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => guardCheck('visible'), 150); });
   window.addEventListener('pageshow', () => setTimeout(() => guardCheck('pageshow'), 150));
-  DM.guard = { alive: layerAlive, check: guardCheck, recover: recoverLayers, free: freeCanvasMemory };
+  DM.guard = { viewOk, alive: layerAlive, check: guardCheck, recover: recoverLayers, free: freeCanvasMemory };
 
   /* ------------------------------------------------------------ map load */
   let loadSeq = 0;
@@ -855,7 +874,21 @@
     if (!seed) seed = DM.randomSeed();
     fillSaved();
     loadMap(type, size, seed);
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+      // a new service worker (= new build) takes over -> reload ONCE so the page runs the new code instead of the old one it started with
+      let changes = navigator.serviceWorker.controller ? 1 : 0; // the first take-over of a never-controlled page (clients.claim) is not an update
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (changes++ === 0 || window.__swReloaded) return; window.__swReloaded = true;
+        let last = 0; try { last = +sessionStorage.getItem('mapforge-swreload') || 0; sessionStorage.setItem('mapforge-swreload', String(Date.now())); } catch (e) { /* ignore */ }
+        if (Date.now() - last < 15000) return; // never loop
+        note('new build took over -> reloading'); location.reload();
+      });
+      navigator.serviceWorker.register('sw.js', { scope: './' }).then((reg) => {
+        const upd = () => { try { reg.update(); } catch (e) { /* ignore */ } };
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') upd(); });
+        setInterval(upd, 30 * 60 * 1000);
+      }).catch(() => {});
+    }
   }
   g.__mf = { S, view, get map() { return map; }, get info() { return info; }, loadMap, addToken, commit, enterMirror, exitMirror, fit, applyRemote, buildState, fogEnable, tokenById, ext: EXT };
   boot();
