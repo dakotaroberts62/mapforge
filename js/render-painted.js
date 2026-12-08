@@ -992,7 +992,7 @@
   const tcache = [];
   function cacheKey(map, q) {
     let h = 2166136261;
-    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q + '|cp' + DM.cellPx(map);
+    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q + '|cp' + DM.cellPx(map) + '|g' + DM.gridStrength + (DM.gridNight ? 'n' : '');
     const mix = (v) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); };
     for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
     const tl = map.tiles || [];
@@ -1018,6 +1018,11 @@
 
   /* =================================================================== entry */
   DM.renderClassic = classic;
+  DM.redrawGridOnly = (map, grid, cp) => { // re-stroke just the grid layer (grid strength / night changed) without re-rendering the map
+    cp = cp || DM.cellPx(map);
+    if (DM.paintedOff && DM.drawGridClassic) { grid.width = map.w * cp; grid.height = map.h * cp; DM.drawGridClassic(map, grid.getContext('2d'), cp); return; }
+    classicGrid(map, { grid }, cp);
+  };
   DM.render = function (map, canv, opts) {
     if (DM.paintedOff) return classic(map, canv);
     // Quality is an explicit setting only ('high' | 'low'): never switched automatically, so the same seed always
@@ -1050,21 +1055,19 @@
   };
   function classicGrid(map, canv, cp) {
     const gc = canv.grid.getContext('2d'), W = map.w, H = map.h;
-    canv.grid.width = W * cp; canv.grid.height = H * cp;
+    canv.grid.width = W * cp; canv.grid.height = H * cp; gc.clearRect(0, 0, canv.grid.width, canv.grid.height);
     const kinds = classify(map);
     const K = (x, y) => kinds[y * W + x];
     const open = (x, y) => x >= 0 && y >= 0 && x < W && y < H && K(x, y) !== 'wall' && K(x, y) !== 'tree';
-    gc.lineWidth = Math.max(1.5, cp * 0.032);
-    gc.strokeStyle = UNDER(map.type) ? 'rgba(45,32,16,.42)' : 'rgba(0,0,0,.3)';
-    gc.beginPath();
-    for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
+    DM.drawGridLines(gc, cp, UNDER(map.type), (p) => {
+      for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
       if (!(open(x - 1, y) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo(x * cp, (y + 1) * cp);
+      p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
     }
-    for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
+      for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
       if (!(open(x, y - 1) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo((x + 1) * cp, y * cp);
+      p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
     }
-    gc.stroke();
+    });
   }
 })(window);

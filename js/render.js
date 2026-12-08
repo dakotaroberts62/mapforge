@@ -410,21 +410,45 @@
   };
   const UNDER = (t) => t === 'dungeon' || t === 'cave';
 
+  /* ---------- grid lines (shared by the classic and the painted renderer) -----------------------------------------
+     Each line = a soft light halo (so it still reads on dark floors, water and at night) + a dark core. Strength is a setting:
+     'light' (old look), 'normal' (default before v1-24 look-ish) and 'bold' (new default). Night swaps the core to light. */
+  DM.GRID_STRENGTHS = ['light', 'normal', 'bold'];
+  DM.gridStrength = (() => { try { const v = localStorage.getItem('mapforge-grid-strength'); return DM.GRID_STRENGTHS.includes(v) ? v : 'bold'; } catch (e) { return 'bold'; } })();
+  DM.gridNight = false;
+  DM.setGridStrength = (v) => { if (!DM.GRID_STRENGTHS.includes(v)) return; DM.gridStrength = v; try { localStorage.setItem('mapforge-grid-strength', v); } catch (e) { /* ignore */ } };
+  const GRID_STYLE = {
+    light:  { core: 0.30, coreU: 0.42, w: 1.00, halo: 0.00, haloW: 0 },   // the original look (before v1-24)
+    normal: { core: 0.60, coreU: 0.68, w: 1.30, halo: 0.26, haloW: 2.8 },
+    bold:   { core: 0.82, coreU: 0.86, w: 1.55, halo: 0.36, haloW: 3.2 },
+  };
+  DM.drawGridLines = function (gc, cp, under, draw) {
+    const st = GRID_STYLE[DM.gridStrength] || GRID_STYLE.bold, base = Math.max(1.5, cp * 0.032), night = !!DM.gridNight;
+    const stroke = (style, lw) => { gc.save(); gc.strokeStyle = style; gc.lineWidth = lw; gc.lineCap = 'butt'; gc.beginPath(); draw(gc); gc.stroke(); gc.restore(); };
+    if (night) { // light lines with a dark halo
+      if (st.halo > 0) stroke(`rgba(10,8,30,${(st.halo * 0.8).toFixed(3)})`, base * st.haloW);
+      stroke(`rgba(232,240,255,${Math.min(0.95, st.core + 0.1).toFixed(3)})`, base * st.w);
+    } else {
+      if (st.halo > 0) stroke(`rgba(255,252,236,${st.halo.toFixed(3)})`, base * st.haloW);
+      const a = under ? st.coreU : st.core, col = under ? '30,20,8' : '8,6,4';
+      stroke(`rgba(${col},${a.toFixed(3)})`, base * st.w);
+    }
+  };
+
+  DM.drawGridClassic = (map, gc, cp) => drawGrid(map, gc, cp);
   function drawGrid(map, gc, cp) {
     const W = map.w, H = map.h, under = UNDER(map.type);
-    gc.lineWidth = Math.max(1.5, cp * 0.032);
-    gc.strokeStyle = under ? 'rgba(45,32,16,.42)' : 'rgba(0,0,0,.3)';
-    gc.beginPath();
     const open = (x, y) => map.tiles[y * W + x] !== T.ROCK;
-    for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-      if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo(x * cp, (y + 1) * cp);
-    }
-    for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-      if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo((x + 1) * cp, y * cp);
-    }
-    gc.stroke();
+    DM.drawGridLines(gc, cp, under, (p) => {
+      for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
+        if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
+        p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
+      }
+      for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
+        if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
+        p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
+      }
+    });
   }
 
   function grassTexture(c, rng, W, H, cp) {
@@ -619,7 +643,7 @@
   DM.render = function (map, canv) {
     const cp = DM.cellPx(map);
     const W = map.w * cp, H = map.h * cp;
-    canv.main.width = W; canv.main.height = H; canv.grid.width = W; canv.grid.height = H;
+    canv.main.width = W; canv.main.height = H; canv.grid.width = W; canv.grid.height = H; canv.grid.getContext('2d').clearRect(0, 0, W, H);
     const g = canv.main.getContext('2d');
     const rng = DM.makeRng(`${map.seed}|r|${map.type}|${map.size}`);
     if (UNDER(map.type)) underground(map, g, cp, rng); else outdoors(map, g, cp, rng);

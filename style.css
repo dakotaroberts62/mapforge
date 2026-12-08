@@ -154,7 +154,7 @@ body.role-player{cursor:none}
 
 /* night mode (js/night.js): overlay sits under tokens + fog; grid flips light so it stays visible */
 #cNight{pointer-events:none}
-body.night #cGrid{filter:invert(1);opacity:.45}
+/* night: the grid canvas itself is redrawn with light lines + a dark halo (app.js / DM.gridNight) */
 body.night:not(.pv):not(.mirror) #cFog{opacity:.75}
 
 /* town shops (js/shops.js) */

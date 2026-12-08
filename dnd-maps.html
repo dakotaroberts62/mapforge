@@ -168,7 +168,7 @@ body.role-player{cursor:none}
 
 /* night mode (js/night.js): overlay sits under tokens + fog; grid flips light so it stays visible */
 #cNight{pointer-events:none}
-body.night #cGrid{filter:invert(1);opacity:.45}
+/* night: the grid canvas itself is redrawn with light lines + a dark halo (app.js / DM.gridNight) */
 body.night:not(.pv):not(.mirror) #cFog{opacity:.75}
 
 /* town shops (js/shops.js) */
@@ -280,6 +280,7 @@ body.decor-edit #tokBar{display:none}
       <div class="row"><select id="saved" aria-label="Saved maps"><option value="">Saved maps (tokens &amp; fog kept)…</option></select></div>
       <div class="row tools">
         <button id="btnGrid" class="toggle">▦ Grid</button>
+        <button id="btnGridStr" class="toggle" title="Grid line strength: light, normal, bold">Grid: Bold</button>
         <button id="btnNames" class="toggle">🏷 Names</button>
         <button id="btnSave">💾 Save PNG</button>
         <button id="btnFit">⤢ Fit</button>
@@ -455,7 +456,7 @@ body.decor-edit #tokBar{display:none}
 (function (g) {
   'use strict';
   const DM = (g.DM = g.DM || {});
-  DM.BUILD = 'v1-23';
+  DM.BUILD = 'v1-24';
   const recent = (DM.recentLog = []);
   const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
   for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }
@@ -2205,21 +2206,45 @@ body.decor-edit #tokBar{display:none}
   };
   const UNDER = (t) => t === 'dungeon' || t === 'cave';
 
+  /* ---------- grid lines (shared by the classic and the painted renderer) -----------------------------------------
+     Each line = a soft light halo (so it still reads on dark floors, water and at night) + a dark core. Strength is a setting:
+     'light' (old look), 'normal' (default before v1-24 look-ish) and 'bold' (new default). Night swaps the core to light. */
+  DM.GRID_STRENGTHS = ['light', 'normal', 'bold'];
+  DM.gridStrength = (() => { try { const v = localStorage.getItem('mapforge-grid-strength'); return DM.GRID_STRENGTHS.includes(v) ? v : 'bold'; } catch (e) { return 'bold'; } })();
+  DM.gridNight = false;
+  DM.setGridStrength = (v) => { if (!DM.GRID_STRENGTHS.includes(v)) return; DM.gridStrength = v; try { localStorage.setItem('mapforge-grid-strength', v); } catch (e) { /* ignore */ } };
+  const GRID_STYLE = {
+    light:  { core: 0.30, coreU: 0.42, w: 1.00, halo: 0.00, haloW: 0 },   // the original look (before v1-24)
+    normal: { core: 0.60, coreU: 0.68, w: 1.30, halo: 0.26, haloW: 2.8 },
+    bold:   { core: 0.82, coreU: 0.86, w: 1.55, halo: 0.36, haloW: 3.2 },
+  };
+  DM.drawGridLines = function (gc, cp, under, draw) {
+    const st = GRID_STYLE[DM.gridStrength] || GRID_STYLE.bold, base = Math.max(1.5, cp * 0.032), night = !!DM.gridNight;
+    const stroke = (style, lw) => { gc.save(); gc.strokeStyle = style; gc.lineWidth = lw; gc.lineCap = 'butt'; gc.beginPath(); draw(gc); gc.stroke(); gc.restore(); };
+    if (night) { // light lines with a dark halo
+      if (st.halo > 0) stroke(`rgba(10,8,30,${(st.halo * 0.8).toFixed(3)})`, base * st.haloW);
+      stroke(`rgba(232,240,255,${Math.min(0.95, st.core + 0.1).toFixed(3)})`, base * st.w);
+    } else {
+      if (st.halo > 0) stroke(`rgba(255,252,236,${st.halo.toFixed(3)})`, base * st.haloW);
+      const a = under ? st.coreU : st.core, col = under ? '30,20,8' : '8,6,4';
+      stroke(`rgba(${col},${a.toFixed(3)})`, base * st.w);
+    }
+  };
+
+  DM.drawGridClassic = (map, gc, cp) => drawGrid(map, gc, cp);
   function drawGrid(map, gc, cp) {
     const W = map.w, H = map.h, under = UNDER(map.type);
-    gc.lineWidth = Math.max(1.5, cp * 0.032);
-    gc.strokeStyle = under ? 'rgba(45,32,16,.42)' : 'rgba(0,0,0,.3)';
-    gc.beginPath();
     const open = (x, y) => map.tiles[y * W + x] !== T.ROCK;
-    for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-      if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo(x * cp, (y + 1) * cp);
-    }
-    for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-      if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo((x + 1) * cp, y * cp);
-    }
-    gc.stroke();
+    DM.drawGridLines(gc, cp, under, (p) => {
+      for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
+        if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
+        p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
+      }
+      for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
+        if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
+        p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
+      }
+    });
   }
 
   function grassTexture(c, rng, W, H, cp) {
@@ -2414,7 +2439,7 @@ body.decor-edit #tokBar{display:none}
   DM.render = function (map, canv) {
     const cp = DM.cellPx(map);
     const W = map.w * cp, H = map.h * cp;
-    canv.main.width = W; canv.main.height = H; canv.grid.width = W; canv.grid.height = H;
+    canv.main.width = W; canv.main.height = H; canv.grid.width = W; canv.grid.height = H; canv.grid.getContext('2d').clearRect(0, 0, W, H);
     const g = canv.main.getContext('2d');
     const rng = DM.makeRng(`${map.seed}|r|${map.type}|${map.size}`);
     if (UNDER(map.type)) underground(map, g, cp, rng); else outdoors(map, g, cp, rng);
@@ -3419,7 +3444,7 @@ body.decor-edit #tokBar{display:none}
   const tcache = [];
   function cacheKey(map, q) {
     let h = 2166136261;
-    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q + '|cp' + DM.cellPx(map);
+    const str = map.type + '|' + map.size + '|' + map.seed + '|' + map.w + 'x' + map.h + '|' + q + '|cp' + DM.cellPx(map) + '|g' + DM.gridStrength + (DM.gridNight ? 'n' : '');
     const mix = (v) => { h ^= v & 0xff; h = Math.imul(h, 16777619); h ^= (v >> 8) & 0xff; h = Math.imul(h, 16777619); };
     for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
     const tl = map.tiles || [];
@@ -3445,6 +3470,11 @@ body.decor-edit #tokBar{display:none}
 
   /* =================================================================== entry */
   DM.renderClassic = classic;
+  DM.redrawGridOnly = (map, grid, cp) => { // re-stroke just the grid layer (grid strength / night changed) without re-rendering the map
+    cp = cp || DM.cellPx(map);
+    if (DM.paintedOff && DM.drawGridClassic) { grid.width = map.w * cp; grid.height = map.h * cp; DM.drawGridClassic(map, grid.getContext('2d'), cp); return; }
+    classicGrid(map, { grid }, cp);
+  };
   DM.render = function (map, canv, opts) {
     if (DM.paintedOff) return classic(map, canv);
     // Quality is an explicit setting only ('high' | 'low'): never switched automatically, so the same seed always
@@ -3477,22 +3507,20 @@ body.decor-edit #tokBar{display:none}
   };
   function classicGrid(map, canv, cp) {
     const gc = canv.grid.getContext('2d'), W = map.w, H = map.h;
-    canv.grid.width = W * cp; canv.grid.height = H * cp;
+    canv.grid.width = W * cp; canv.grid.height = H * cp; gc.clearRect(0, 0, canv.grid.width, canv.grid.height);
     const kinds = classify(map);
     const K = (x, y) => kinds[y * W + x];
     const open = (x, y) => x >= 0 && y >= 0 && x < W && y < H && K(x, y) !== 'wall' && K(x, y) !== 'tree';
-    gc.lineWidth = Math.max(1.5, cp * 0.032);
-    gc.strokeStyle = UNDER(map.type) ? 'rgba(45,32,16,.42)' : 'rgba(0,0,0,.3)';
-    gc.beginPath();
-    for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
+    DM.drawGridLines(gc, cp, UNDER(map.type), (p) => {
+      for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
       if (!(open(x - 1, y) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo(x * cp, (y + 1) * cp);
+      p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
     }
-    for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
+      for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
       if (!(open(x, y - 1) && open(x, y))) continue;
-      gc.moveTo(x * cp, y * cp); gc.lineTo((x + 1) * cp, y * cp);
+      p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
     }
-    gc.stroke();
+    });
   }
 })(window);
 
@@ -8949,7 +8977,15 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     $('btnLoad').onclick = loadSeed; $('seed').onkeydown = (e) => { if (e.key === 'Enter') loadSeed(); };
     $('seed').oninput = () => { const i = $('seed'), p = i.selectionStart; i.value = i.value.toUpperCase(); try { i.setSelectionRange(p, p); } catch (e) { /* ignore */ } };
     $('saved').onchange = (e) => { const k = e.target.value; if (!k) return; const [t, s, seed] = k.split('|'); loadMap(t, s, seed); e.target.value = ''; };
-    const setGrid = (v) => { S.grid = v; cGrid.style.display = v ? 'block' : 'none'; saveSettings(); updateUI(); publish(); };
+    // grid line strength: Light (old look) / Normal / Bold (default). Stored on this device; the night overlay sits above the grid, so at night the grid
+    // is re-stroked in light lines with a dark halo (DM.gridNight) instead of the old CSS invert.
+    function redrawGridLayer() { try { if (map && info && DM.redrawGridOnly) DM.redrawGridOnly(map, cGrid, info.cp); } catch (e) { console.warn(e); } }
+    function syncGridNight() { const n = document.body.classList.contains('night'); if (n !== !!DM.gridNight) { DM.gridNight = n; redrawGridLayer(); } }
+    function syncGridStrBtn() { const b = $('btnGridStr'); if (!b) return; const v = DM.gridStrength; b.textContent = 'Grid: ' + v[0].toUpperCase() + v.slice(1); b.setAttribute('aria-pressed', String(v !== 'light')); b.style.display = S.grid ? '' : 'none'; }
+    function setGridStrength(v) { DM.setGridStrength(v); redrawGridLayer(); syncGridStrBtn(); }
+    if ($('btnGridStr')) $('btnGridStr').onclick = () => { const a = DM.GRID_STRENGTHS; setGridStrength(a[(a.indexOf(DM.gridStrength) + 1) % a.length]); };
+    syncGridStrBtn(); syncGridNight();
+    const setGrid = (v) => { S.grid = v; cGrid.style.display = v ? 'block' : 'none'; syncGridStrBtn(); saveSettings(); updateUI(); publish(); };
     $('btnGrid').onclick = () => setGrid(!S.grid); $('tvGrid').onclick = () => { setGrid(!S.grid); showTvBar(); };
     const setNames = (v) => { S.names = v; document.body.classList.toggle('nonames', !v); saveSettings(); updateUI(); publish(); };
     $('btnNames').onclick = () => setNames(!S.names); $('tvNames').onclick = () => { setNames(!S.names); showTvBar(); };
@@ -9014,6 +9050,9 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     DM.Sync.on('status', () => { updateUI(); if (DM.Sync.count()) wakeLock(); });
     DM.Sync.on('hello', () => publish(true));
   }
+
+  // night on/off (also on the player/TV view, which never runs bind()) re-strokes the grid layer in light lines
+  new MutationObserver(() => { const n = document.body.classList.contains('night'); if (n !== !!DM.gridNight) { DM.gridNight = n; try { if (map && info && DM.redrawGridOnly) DM.redrawGridOnly(map, cGrid, info.cp); } catch (e) { console.warn(e); } } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   /* ------------------------------------------------------------ boot */
   function boot() {

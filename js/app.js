@@ -783,7 +783,15 @@
     $('btnLoad').onclick = loadSeed; $('seed').onkeydown = (e) => { if (e.key === 'Enter') loadSeed(); };
     $('seed').oninput = () => { const i = $('seed'), p = i.selectionStart; i.value = i.value.toUpperCase(); try { i.setSelectionRange(p, p); } catch (e) { /* ignore */ } };
     $('saved').onchange = (e) => { const k = e.target.value; if (!k) return; const [t, s, seed] = k.split('|'); loadMap(t, s, seed); e.target.value = ''; };
-    const setGrid = (v) => { S.grid = v; cGrid.style.display = v ? 'block' : 'none'; saveSettings(); updateUI(); publish(); };
+    // grid line strength: Light (old look) / Normal / Bold (default). Stored on this device; the night overlay sits above the grid, so at night the grid
+    // is re-stroked in light lines with a dark halo (DM.gridNight) instead of the old CSS invert.
+    function redrawGridLayer() { try { if (map && info && DM.redrawGridOnly) DM.redrawGridOnly(map, cGrid, info.cp); } catch (e) { console.warn(e); } }
+    function syncGridNight() { const n = document.body.classList.contains('night'); if (n !== !!DM.gridNight) { DM.gridNight = n; redrawGridLayer(); } }
+    function syncGridStrBtn() { const b = $('btnGridStr'); if (!b) return; const v = DM.gridStrength; b.textContent = 'Grid: ' + v[0].toUpperCase() + v.slice(1); b.setAttribute('aria-pressed', String(v !== 'light')); b.style.display = S.grid ? '' : 'none'; }
+    function setGridStrength(v) { DM.setGridStrength(v); redrawGridLayer(); syncGridStrBtn(); }
+    if ($('btnGridStr')) $('btnGridStr').onclick = () => { const a = DM.GRID_STRENGTHS; setGridStrength(a[(a.indexOf(DM.gridStrength) + 1) % a.length]); };
+    syncGridStrBtn(); syncGridNight();
+    const setGrid = (v) => { S.grid = v; cGrid.style.display = v ? 'block' : 'none'; syncGridStrBtn(); saveSettings(); updateUI(); publish(); };
     $('btnGrid').onclick = () => setGrid(!S.grid); $('tvGrid').onclick = () => { setGrid(!S.grid); showTvBar(); };
     const setNames = (v) => { S.names = v; document.body.classList.toggle('nonames', !v); saveSettings(); updateUI(); publish(); };
     $('btnNames').onclick = () => setNames(!S.names); $('tvNames').onclick = () => { setNames(!S.names); showTvBar(); };
@@ -848,6 +856,9 @@
     DM.Sync.on('status', () => { updateUI(); if (DM.Sync.count()) wakeLock(); });
     DM.Sync.on('hello', () => publish(true));
   }
+
+  // night on/off (also on the player/TV view, which never runs bind()) re-strokes the grid layer in light lines
+  new MutationObserver(() => { const n = document.body.classList.contains('night'); if (n !== !!DM.gridNight) { DM.gridNight = n; try { if (map && info && DM.redrawGridOnly) DM.redrawGridOnly(map, cGrid, info.cp); } catch (e) { console.warn(e); } } }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
   /* ------------------------------------------------------------ boot */
   function boot() {
