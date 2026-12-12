@@ -33,6 +33,7 @@
   DM.walkable = function (m, x, y) {
     const t = tget(m, x, y);
     if (t === -1) return false;
+    if (t === T.TREE && DM.Trees && DM.Trees.active && DM.Trees.isCut(x, y)) return true; // a generated tree erased with the Draw tool's eraser no longer blocks movement
     const meta = DM.TILE_META[t];
     return meta ? meta.walkable : t !== T.ROCK && t !== T.TREE;
   };

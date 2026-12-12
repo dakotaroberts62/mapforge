@@ -437,11 +437,14 @@
 
   DM.drawGridClassic = (map, gc, cp) => drawGrid(map, gc, cp);
   // (x, y) -> true if a drawn path covers that square. DM.gridPath = { map, mask: Uint8Array } set by js/draw.js.
+  // (x, y) -> true if a generated tree / bush / boulder on that square was erased with the Draw tool's eraser (js/trees.js): the square gets grid lines
+  DM.gridOpenCell = (map) => (x, y) => x >= 0 && y >= 0 && x < map.w && y < map.h && !!(DM.Trees && DM.Trees.active && DM.Trees.isCut(x, y));
   DM.gridPathCell = (map) => { const gp = DM.gridPath; if (!gp || !gp.mask || gp.w !== map.w || gp.h !== map.h) return () => false; const m = gp.mask, W = map.w; return (x, y) => x >= 0 && y >= 0 && x < W && y < map.h && m[y * W + x] === 1; };
   function drawGrid(map, gc, cp) {
     const W = map.w, H = map.h, under = UNDER(map.type);
     const open = (x, y) => map.tiles[y * W + x] !== T.ROCK;
-    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
+    const pcp = DM.gridPathCell(map), oc = DM.gridOpenCell(map); // squares covered by drawn paths, and squares of erased generated trees (js/trees.js), get grid lines too
+    const pc = (x, y) => pcp(x, y) || oc(x, y);
     DM.drawGridLines(gc, cp, under, (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
         if (under && !(x > 0 && x < W && ((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y)))) continue;

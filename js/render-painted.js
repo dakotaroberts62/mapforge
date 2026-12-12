@@ -1000,6 +1000,8 @@
     for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
     const tl = map.tiles || [];
     for (let i = 0; i < tl.length; i++) mix(tl[i] | 0);
+    const cut = DM.Trees && DM.Trees.active ? DM.Trees.encode().join('.') : ''; // erased generated trees change the grid layer
+    for (let i = 0; i < cut.length; i++) mix(cut.charCodeAt(i));
     const extra = JSON.stringify([map.objs || [], map.doors || [], map.buildings || [], map.rooms || [], map.newRooms || [], map.extraBuildings || []]);
     for (let i = 0; i < extra.length; i++) mix(extra.charCodeAt(i));
     return (h >>> 0).toString(36) + ':' + str;
@@ -1062,7 +1064,8 @@
     const kinds = classify(map);
     const K = (x, y) => kinds[y * W + x];
     const open = (x, y) => x >= 0 && y >= 0 && x < W && y < H && K(x, y) !== 'wall' && K(x, y) !== 'tree';
-    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
+    const pcp = DM.gridPathCell(map), oc = DM.gridOpenCell(map); // squares covered by drawn paths, and squares of erased generated trees (js/trees.js), get grid lines too
+    const pc = (x, y) => pcp(x, y) || oc(x, y);
     DM.drawGridLines(gc, cp, UNDER(map.type), (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
       if (!((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y))) continue;

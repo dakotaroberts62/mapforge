@@ -27,10 +27,10 @@
     decode(arr, map) { const s = new Set(); if (Array.isArray(arr)) for (const k of arr) if (Number.isInteger(k) && k >= 0 && (!map || ((k / 4096) | 0) < map.h && (k % 4096) < map.w)) s.add(k); return s; },
     // generated item centred on cell x,y (tree tile or bush/boulder object), or null
     at(x, y) { return G.list.find((it) => it.x === x && it.y === y) || null; },
-    cutItems(items) { let n = 0; for (const it of items) { const k = it.y * 4096 + it.x; if (!G.cut.has(k)) { G.cut.add(k); n++; } } if (n) rebuild(); return n; },
-    restore(keys) { let n = 0; for (const k of keys) if (G.cut.delete(k)) n++; if (n) rebuild(); return n; },
+    cutItems(items) { let n = 0; for (const it of items) { const k = it.y * 4096 + it.x; if (!G.cut.has(k)) { G.cut.add(k); n++; } } if (n) { rebuild(); refreshGrid(); } return n; },
+    restore(keys) { let n = 0; for (const k of keys) if (G.cut.delete(k)) n++; if (n) { rebuild(); refreshGrid(); } return n; },
     cutKeys: () => [...G.cut],
-    setCut(set) { G.cut = set; rebuild(); },
+    setCut(set) { G.cut = set; rebuild(); refreshGrid(); },
   };
 
   function buildAll(map) {
@@ -58,15 +58,27 @@
     if (G.allMap !== map) { G.all = buildAll(map); G.allMap = map; }
     G.list = G.cut.size ? G.all.filter((it) => !G.cut.has(it.y * 4096 + it.x)) : G.all;
   }
-  function refresh() { rebuild(); if (DM.DecorUI) DM.DecorUI.redraw(); }
+  // squares of erased generated trees / bushes / boulders get grid lines (render.js / render-painted.js grid code asks Trees.isCut) and no longer block movement
+  function refreshGrid() {
+    try {
+      const api = G.api, map = G.map, sig = map ? JSON.stringify([...G.cut]) : '';
+      if (!api || !map || !api.info || sig === G.gridSig || !DM.redrawGridOnly) { if (!map) G.gridSig = ''; return; }
+      G.gridSig = sig; DM.redrawGridOnly(map, document.getElementById('cGrid'), api.info.cp);
+    } catch (e) { console.warn(e); }
+  }
+  function refresh() { rebuild(); refreshGrid(); if (DM.DecorUI) DM.DecorUI.redraw(); }
 
   DM.ext = DM.ext || [];
   DM.ext.push({
     name: 'trees',
     init(api) { G.api = api; },
-    onMapLoad({ map, rec }) {
+    onMapGenerated({ map, rec, state }) { // saved / synced erasures are known before the first render, so the grid layer is right from the start
+      const src = (rec && rec.cut) || (state && state.cut) || null;
+      G.pre = { map, cut: src ? DM.Trees.decode(src, map) : new Set() };
+    },
+    onMapLoad({ map, rec, info }) {
       G.map = map; G.allMap = null;
-      G.cut = rec && rec.cut ? DM.Trees.decode(rec.cut, map) : new Set(); G.sig = '';
+      G.cut = rec && rec.cut ? DM.Trees.decode(rec.cut, map) : (G.pre && G.pre.map === map ? G.pre.cut : new Set()); G.sig = ''; G.gridSig = '';
       refresh();
     },
     onRecover() { G.allMap = null; refresh(); }, // tiles may have been edited (drawn rooms / clearings)

@@ -5,7 +5,7 @@
 (function (g) {
   'use strict';
   const DM = (g.DM = g.DM || {});
-  DM.BUILD = 'v1-27';
+  DM.BUILD = 'v1-28';
   const recent = (DM.recentLog = []);
   const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
   for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }

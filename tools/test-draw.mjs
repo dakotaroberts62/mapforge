@@ -300,6 +300,72 @@ await brush('erase', 2); { const mh = await p.evaluate(() => __mf.map.h), mw = a
 await p.waitForTimeout(300);
 check('erasing the path removes its extra grid lines', (await p.evaluate(() => DM.Draw.state.gridCells)) === 0 && (await gridProbe()).cov === 0);
 await p.click('#drDone');
+// ---------------------------------------------------------------- v1-28: grid lines on squares of erased generated trees / bushes / boulders; erased trees stop blocking movement
+{
+  const gridOn = (pg, cells) => pg.evaluate((cells) => { // share of the grid-line pixels along the four edges of each cell that are drawn
+    const c = document.getElementById('cGrid'), cp = __mf.info.cp, g = c.getContext('2d', { willReadFrequently: true }); let hit = 0, n = 0;
+    for (const [x, y] of cells) for (const [ax, ay, bx, by] of [[x, y, x + 1, y], [x, y + 1, x + 1, y + 1], [x, y, x, y + 1], [x + 1, y, x + 1, y + 1]]) for (let k = 0.3; k <= 0.7; k += 0.1) {
+      const px = Math.round((ax + (bx - ax) * k) * cp), py = Math.round((ay + (by - ay) * k) * cp); let best = 0;
+      for (let d = -2; d <= 2; d++) { const a = ax === bx ? g.getImageData(px + d, py, 1, 1).data[3] : g.getImageData(px, py + d, 1, 1).data[3]; if (a > best) best = a; }
+      n++; if (best > 40) hit++;
+    }
+    return +(hit / n).toFixed(2);
+  }, cells);
+  const treeBlock = () => p.evaluate(() => { const m = __mf.map; for (let y = 3; y < m.h - 7; y++) for (let x = 3; x < m.w - 9; x++) { let n = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) if (m.tiles[(y + j) * m.w + x + i] === 3) n++; if (n === 24) return [x, y]; } return null; });
+  for (const style of ['painted', 'classic']) {
+    await p.evaluate((c) => { DM.paintedOff = c; }, style === 'classic');
+    await load('forest', 'GRIDCUT' + style[0]); await openDraw();
+    const blk = await treeBlock();
+    if (!blk) { check(`${style}: found a block of trees`, false); continue; }
+    const cells = []; for (let j = 0; j < 4; j++) for (let i = 0; i < 6; i++) cells.push([blk[0] + i, blk[1] + j]);
+    const before = await gridOn(p, cells);
+    const nb = await p.evaluate(([x, y]) => [[x - 2, y - 2], [x + 8, y + 6]], blk);
+    await brush('erase', 2); await drag(line(blk[0] + 0.5, blk[1] + 1.5, blk[0] + 5.5, blk[1] + 2.5));
+    const cut = await p.evaluate((cells) => cells.filter(([x, y]) => DM.Trees.isCut(x, y)).length, cells);
+    const after = await gridOn(p, cells);
+    if (style === 'painted') check('painted forest: grid lines appear on the squares of erased generated trees', cut >= 12 && after > 0.9, `cut ${cut}/${cells.length}, grid coverage ${before} -> ${after}`);
+    else check('classic forest: erased generated tree squares keep grid lines', cut >= 12 && after > 0.9, `cut ${cut}, coverage ${before} -> ${after}`);
+    if (style === 'painted') {
+      check('erased generated trees no longer block movement', await p.evaluate((cells) => cells.filter(([x, y]) => DM.Trees.isCut(x, y)).every(([x, y]) => DM.walkable(__mf.map, x, y)), cells));
+      check('trees still standing still block movement', await p.evaluate(() => { const m = __mf.map; for (let i = 0; i < m.tiles.length; i++) if (m.tiles[i] === 3 && !DM.Trees.isCut(i % m.w, (i / m.w) | 0)) return !DM.walkable(m, i % m.w, (i / m.w) | 0); return true; }));
+      for (const s of ['light', 'normal', 'bold']) {
+        await p.evaluate((s) => { DM.setGridStrength(s); DM.redrawGridOnly(__mf.map, document.getElementById('cGrid'), __mf.info.cp); }, s);
+        check(`grid strength ${s}: erased tree squares have grid lines`, (await gridOn(p, cells)) > 0.9, String(await gridOn(p, cells)));
+      }
+      await p.evaluate(() => { DM.setGridStrength('bold'); DM.Night.set(true); }); await p.waitForTimeout(700);
+      check('night mode: erased tree squares have grid lines', (await gridOn(p, cells)) > 0.9, String(await gridOn(p, cells)));
+      await p.evaluate(() => DM.Night.set(false)); await p.waitForTimeout(500);
+      // PNG export
+      await p.click('#drDone'); await p.waitForTimeout(200);
+      const dl = p.waitForEvent('download', { timeout: 30000 }); await p.click('#btnSave'); const d = await dl;
+      const fs = await import('fs'); const b64 = fs.readFileSync(await d.path()).toString('base64');
+      const pngCov = await p.evaluate(async ([b64, cells]) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const cp = im.width / __mf.map.w;
+        // grid lines are darker than the ground beside them
+        let hit = 0, n = 0; const L = (x, y) => { const d = g.getImageData(Math.round(x), Math.round(y), 1, 1).data; return 0.3 * d[0] + 0.59 * d[1] + 0.11 * d[2]; };
+        for (const [x, y] of cells) for (let k = 0.3; k <= 0.7; k += 0.1) { const px = (x + k) * cp, py = y * cp; let best = 1e9; for (let q = -2; q <= 2; q++) best = Math.min(best, L(px, py + q)); n++; if (L(px, py + cp * 0.3) - best > 8) hit++; }
+        return +(hit / n).toFixed(2); }, [b64, cells]);
+      check('Save PNG includes the grid lines on erased tree squares', pngCov > 0.6, 'coverage ' + pngCov);
+      const cutNow = await p.evaluate(() => JSON.stringify(DM.Trees.encode()));
+      await p.reload(); await ready(p); await p.waitForTimeout(900);
+      check('after reload the erased tree squares still have grid lines', (await p.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutNow && (await gridOn(p, cells)) > 0.9);
+      const tv = await ctx.newPage(); hook(tv, 'tvg'); await tv.goto(HTTP + '?view=player'); await tv.waitForTimeout(2500);
+      check('player/TV view draws the grid lines on erased tree squares', (await tv.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutNow && (await gridOn(tv, cells)) > 0.9, String(await gridOn(tv, cells)));
+      await openDraw(); // reload cleared the undo history: restore, then erase again so there is a stroke to undo
+      await p.click('#drClear'); await p.click('#drClear'); await p.waitForTimeout(600);
+      await brush('erase', 2); await drag(line(blk[0] + 0.5, blk[1] + 1.5, blk[0] + 5.5, blk[1] + 2.5));
+      await p.click('#drUndo'); await p.waitForTimeout(500);
+      check('undo of the erase removes the grid lines from those squares again (and the trees block again)', (await gridOn(p, cells)) === before && (await p.evaluate((cells) => cells.every(([x, y]) => !DM.walkable(__mf.map, x, y)), cells)), `${await gridOn(p, cells)} vs ${before}`);
+      await p.click('#drRedo'); await p.waitForTimeout(500);
+      check('redo brings the grid lines back', (await gridOn(p, cells)) > 0.9);
+      await p.click('#drClear'); await p.click('#drClear'); await p.waitForTimeout(900);
+      check('Clear drawings restores the trees and removes the grid lines from their squares', (await p.evaluate(() => DM.Trees.cutKeys().length)) === 0 && (await gridOn(p, cells)) === before);
+      await p.waitForTimeout(900);
+      check('player/TV view follows Clear drawings (grid lines gone from the restored tree squares)', (await gridOn(tv, cells)) === before, String(await gridOn(tv, cells)));
+      await tv.close(); await p.click('#drDone');
+    } else { await p.click('#drDone'); }
+  }
+  await p.evaluate(() => { DM.paintedOff = false; });
+}
 check('no console errors', errs.length === 0, errs.slice(0, 3).join(' | '));
 await b.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);
