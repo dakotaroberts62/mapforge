@@ -1,0 +1,243 @@
+/* MapForge – drawn rooms: carve new rooms / corridors / floor into the map, open doors, and remove them again.
+ *
+ *   The edits are stored as a short list of operations applied over the seeded map (never a tile dump):
+ *     ['r',x,y,w,h]                 rectangle (dungeon/cave: room; forest: clearing; town: wooden building)
+ *     ['c',x0,y0,x1,y1,width,v]     L-shaped corridor/trail (v 0: horizontal leg first, 1: vertical first), width 1 or 2
+ *     ['f',[x,y,x,y,...]]           freeform floor squares
+ *     ['e',[x,y,...]]               squares reverted to the generated map
+ *     ['d',x,y,dx,dy,kind]          door on the edge between (x,y) and (x+dx,y+dy), dx,dy in {(1,0),(0,1)}; kind door|locked|arch|none
+ *   apply() resets the map to its generated tiles/doors and replays the list, so undo/redo, saved maps, reload and the
+ *   player/TV view all just carry the list. The base layer is re-rendered after a change (cached by tile hash). */
+(function (g) {
+  'use strict';
+  const DM = g.DM, T = DM.T;
+  const R = (DM.Rooms = { edits: [], map: null, api: null, busy: false, sigStr: '', cells: 0 });
+  const MAX_OPS = 400, MAX_CELLS = 6000;
+  const under = (m) => m.type === 'dungeon' || m.type === 'cave';
+  const OUT = new Set([T.TREE, T.ROCK, T.FENCE]);
+
+  /* ------------------------------------------------------------------ geometry */
+  const clampI = (v, a, b) => Math.max(a, Math.min(b, v));
+  function corridorCells(x0, y0, x1, y1, w, v) {
+    const out = [], seen = new Set(), put = (x, y) => { const k = y * 4096 + x; if (!seen.has(k)) { seen.add(k); out.push([x, y]); } };
+    const sx = Math.sign(x1 - x0) || 1, sy = Math.sign(y1 - y0) || 1, leg = [];
+    if (!v) { for (let x = x0; x !== x1 + sx; x += sx) leg.push([x, y0, 1]); for (let y = y0 + sy; y !== y1 + sy; y += sy) leg.push([x1, y, 0]); }
+    else { for (let y = y0; y !== y1 + sy; y += sy) leg.push([x0, y, 0]); for (let x = x0 + sx; x !== x1 + sx; x += sx) leg.push([x, y1, 1]); }
+    if (x0 === x1 && y0 === y1) leg.length = 1;
+    for (const [x, y, horiz] of leg) { put(x, y); if (w > 1) { if (horiz) put(x, y + 1); else put(x + 1, y); } }
+    return { cells: out, path: leg };
+  }
+  R.corridorCells = corridorCells;
+  R.canon = (x, y, dx, dy) => canon(x, y, dx, dy);
+  const rectCells = (x, y, w, h) => { const o = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) o.push([x + i, y + j]); return o; };
+  R.rectCells = rectCells;
+  const discCells = (cx, cy, r) => { const o = []; for (let y = Math.floor(cy - r); y <= Math.floor(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.floor(cx + r); x++) if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r) o.push([x, y]); return o; };
+  R.discCells = discCells;
+
+  /* ------------------------------------------------------------------ applying */
+  const canon = (x, y, dx, dy) => (dx < 0 || dy < 0 ? [x + dx, y + dy, -dx, -dy] : [x, y, dx, dy]);
+  const sameEdge = (d, x, y, dx, dy) => (d.x === x && d.y === y && d.dx === dx && d.dy === dy) || (d.x + d.dx === x && d.y + d.dy === y && -d.dx === dx && -d.dy === dy)
+    || (d.x === x + dx && d.y === y + dy && d.dx === -dx && d.dy === -dy);
+  function ensureBase(map) {
+    if (map._base && map._base.length === map.tiles.length) return;
+    map._base = map.tiles.slice(); map._baseDoors = (map.doors || []).slice(); map._baseBuildings = (map.buildings || []).slice();
+  }
+  function valueFor(map, kind) { // tile written by an op of this kind (null = none)
+    if (under(map)) return T.FLOOR;
+    if (map.type === 'forest') return kind === 'c' ? T.PATH : T.GRASS;
+    return kind === 'r' ? T.WBLD : kind === 'c' ? T.PATH : T.GRASS; // town
+  }
+  function carvable(map, t, kind) {
+    if (under(map)) return t === T.ROCK;
+    if (map.type === 'forest') return OUT.has(t) || (kind === 'c' && t === T.GRASS);
+    if (kind === 'r') return OUT.has(t) || t === T.GRASS || t === T.FIELD || t === T.GARDEN || t === T.PATH;
+    return OUT.has(t) || (kind === 'c' && (t === T.GRASS || t === T.FIELD || t === T.GARDEN));
+  }
+  function applyOps(map, edits) {
+    ensureBase(map);
+    const W = map.w, H = map.h, tiles = map.tiles;
+    tiles.set(map._base); map.doors = map._baseDoors.slice(); map.buildings = map._baseBuildings.slice(); map.extraBuildings = []; map.newRooms = [];
+    const walk = (x, y) => x >= 0 && y >= 0 && x < W && y < H && DM.walkable(map, x, y);
+    const set = (x, y, kind) => {
+      if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return false;
+      const i = y * W + x; if (!carvable(map, tiles[i], kind)) return false;
+      tiles[i] = valueFor(map, kind); return true;
+    };
+    const setDoor = (x, y, dx, dy, kind) => {
+      [x, y, dx, dy] = canon(x, y, dx, dy);
+      map.doors = map.doors.filter((d) => !sameEdge(d, x, y, dx, dy));
+      if (kind !== 'none') map.doors.push({ x, y, dx, dy, kind });
+    };
+    for (const op of edits) {
+      const k = op[0];
+      if (k === 'r') {
+        const [, x, y, w, h] = op; for (const [cx, cy] of rectCells(x, y, w, h)) set(cx, cy, 'r');
+        if (under(map) && w >= 3 && h >= 3) map.newRooms.push({ x, y, w, h });
+      } else if (k === 'f') { const a = op[1]; for (let i = 0; i < a.length; i += 2) set(a[i], a[i + 1], 'f'); }
+      else if (k === 'e') { const a = op[1]; for (let i = 0; i < a.length; i += 2) { const x = a[i], y = a[i + 1]; if (x >= 0 && y >= 0 && x < W && y < H) tiles[y * W + x] = map._base[y * W + x]; } }
+      else if (k === 'c') {
+        const [, x0, y0, x1, y1, w, v] = op, { cells, path } = corridorCells(x0, y0, x1, y1, w, v);
+        for (const [cx, cy] of cells) set(cx, cy, 'c');
+        if (path.length >= 2) { // open a way through a thin wall to the next floor, with a door where the corridor meets it
+          const ends = [[path[path.length - 1], path[path.length - 1][2] ? [Math.sign(x1 - x0) || 1, 0] : [0, Math.sign(y1 - y0) || 1]], [path[0], null]];
+          const first = path[0], second = path[1], dir0 = [first[0] - second[0], first[1] - second[1]];
+          ends[1][1] = dir0;
+          for (const [e, d] of ends) {
+            if (!d || (!d[0] && !d[1])) continue;
+            const ex = e[0], ey = e[1]; let hit = 0;
+            for (let s = 1; s <= 3; s++) { const cx = ex + d[0] * s, cy = ey + d[1] * s; if (cx < 1 || cy < 1 || cx > W - 2 || cy > H - 2) break; if (walk(cx, cy) && DM.walkable(map, cx, cy)) { hit = s; break; } if (tiles[cy * W + cx] !== T.ROCK || !under(map)) break; }
+            if (hit > 1 && under(map)) {
+              for (let s = 1; s < hit; s++) set(ex + d[0] * s, ey + d[1] * s, 'c');
+              if (map.type === 'dungeon') setDoor(ex, ey, d[0], d[1], 'door');
+            }
+          }
+        }
+      } else if (k === 'd') { const [, x, y, dx, dy, kind] = op; if (walk(x, y) && walk(x + dx, y + dy)) setDoor(x, y, dx, dy, kind); }
+    }
+    // town: every wooden room becomes a walled building (classic renderer draws them; the painted one derives walls from the tiles)
+    if (map.type === 'town') {
+      for (const op of edits) {
+        if (op[0] !== 'r') continue;
+        const [, x, y, w, h] = op; let ok = true;
+        for (const [cx, cy] of rectCells(x, y, w, h)) if (tiles[cy * W + cx] !== T.WBLD) { ok = false; break; }
+        if (!ok) continue;
+        const sides = [[0, 1], [0, -1], [1, 0], [-1, 0]]; let door = null;
+        for (const [dx, dy] of sides) {
+          const cx = dx ? (dx > 0 ? x + w - 1 : x) : x + (w >> 1), cy = dy ? (dy > 0 ? y + h - 1 : y) : y + (h >> 1), ox = cx + dx, oy = cy + dy;
+          if (walk(ox, oy) && tiles[oy * W + ox] !== T.WBLD) { door = { x: cx, y: cy, dx, dy, kind: 'door' }; break; }
+        }
+        if (!door) door = { x: x + (w >> 1), y: y + h - 1, dx: 0, dy: 1, kind: 'door' };
+        map.doors.push(door); map.extraBuildings.push({ x, y, w, h, door, shape: 'rect', cells: rectCells(x, y, w, h) });
+      }
+    }
+    map.doors = map.doors.filter((d) => walk(d.x, d.y) || map.type === 'town');
+    let n = 0; for (let i = 0; i < tiles.length; i++) if (tiles[i] !== map._base[i]) n++;
+    R.cells = n;
+    return n;
+  }
+  R.applyOps = applyOps;
+  const tileSig = (map) => { let h = 2166136261; for (let i = 0; i < map.tiles.length; i++) { h ^= map.tiles[i]; h = Math.imul(h, 16777619); } for (const d of map.doors) { h ^= d.x * 31 + d.y * 17 + d.dx * 7 + d.dy * 3 + (d.kind || '').length; h = Math.imul(h, 16777619); } return h >>> 0; };
+  R.tileSig = tileSig;
+  R.sig = () => (R.edits.length ? R.edits.length + ':' + R.sigStr : '');
+
+  /* ------------------------------------------------------------------ (de)serialise, validate */
+  function decode(data, map) {
+    const out = []; if (!Array.isArray(data)) return out; const W = map ? map.w : 1e3, H = map ? map.h : 1e3; let cells = 0;
+    const I = (v, a, b) => (Number.isFinite(+v) ? clampI(Math.round(+v), a, b) : null);
+    for (const r of data) {
+      if (!Array.isArray(r) || out.length >= MAX_OPS) continue; const k = r[0];
+      if (k === 'r') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['r', x, y, w, h]); }
+      else if (k === 'c') { const v = [1, 2, 3, 4].map((i) => I(r[i], 0, 4095)); const w = I(r[5], 1, 2), vv = I(r[6], 0, 1); if (v.includes(null) || w === null || vv === null) continue; out.push(['c', ...v, w, vv]); }
+      else if (k === 'f' || k === 'e') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
+      else if (k === 'd') { const x = I(r[1], 0, W), y = I(r[2], 0, H), dx = I(r[3], 0, 1), dy = I(r[4], 0, 1); if ([x, y, dx, dy].includes(null) || dx + dy !== 1 || !['door', 'locked', 'arch', 'none'].includes(r[5])) continue; out.push(['d', x, y, dx, dy, r[5]]); }
+    }
+    return out;
+  }
+  R.decode = decode;
+  R.encode = () => R.edits.map((o) => o.slice());
+  const copy = (edits) => edits.map((o) => o.slice());
+  R.copy = () => copy(R.edits);
+
+  /* ------------------------------------------------------------------ changing the map */
+  function setEdits(edits) {
+    const map = R.map; R.edits = edits; if (!map) return 0;
+    const n = applyOps(map, edits);
+    R.sigStr = String(tileSig(map));
+    if (DM.Decor && DM.Decor.invalidate) DM.Decor.invalidate(map);
+    return n;
+  }
+  R.setEdits = setEdits;
+  // add ops (one stroke); returns false (and leaves everything as it was) when they change nothing
+  R.addOps = function (ops) {
+    const map = R.map; if (!map || !ops.length) return false;
+    ensureBase(map); const before = R.edits, sigBefore = tileSig(map);
+    if (before.length + ops.length > MAX_OPS) { R.api && R.api.toast('Too many room edits - undo or clear some first'); return false; }
+    setEdits(before.concat(ops));
+    if (tileSig(map) === sigBefore) { setEdits(before); return false; }
+    return true;
+  };
+  // After a change the carved squares are shown at once (quickPaint: flat colour sampled from the same kind of square nearby, plus a wall line),
+  // and the full base re-render (slow on a phone, 4-9 s on a Large map at 4x throttle) runs once the drawing pauses, on Done, before Save PNG, or
+  // when R.flush() is called. R.dirty = quick-painted but not yet re-rendered.
+  const LAZY_MS = 2500;
+  let lazyT = 0;
+  function quickPaint() {
+    const map = R.map, api = R.api, cv = document.getElementById('cMain');
+    if (!map || !api || !api.info || !cv || !R.shown || R.shown.length !== map.tiles.length) return false;
+    const w = map.w, cp = api.info.cp, ch = [];
+    for (let i = 0; i < map.tiles.length; i++) if (map.tiles[i] !== R.shown[i]) ch.push(i);
+    if (!ch.length) return true;
+    if (ch.length > 1500) return false;
+    try {
+      const g = cv.getContext('2d', { willReadFrequently: true }), chs = new Set(ch);
+      let bx = 0, by = 0; for (const i of ch) { bx += i % w; by += (i / w) | 0; } bx /= ch.length; by /= ch.length;
+      const src = {}, pick = (code) => { // the 12 nearest unchanged squares of this kind to the middle of the change: their art is copied over the new squares
+        const near = [];
+        for (let i = 0; i < map.tiles.length; i++) if (map.tiles[i] === code && !chs.has(i)) { const dx = (i % w) - bx, dy = ((i / w) | 0) - by; near.push([dx * dx + dy * dy, i]); }
+        near.sort((p, q) => p[0] - q[0]);
+        return near.slice(0, 12).map((n) => n[1]);
+      };
+      for (const i of ch) {
+        const code = map.tiles[i]; if (!(code in src)) src[code] = pick(code);
+        const list = src[code]; if (!list.length) continue;
+        const j = list[(((i % w) * 7 + ((i / w) | 0) * 13) >>> 0) % list.length];
+        g.drawImage(cv, (j % w) * cp, ((j / w) | 0) * cp, cp, cp, (i % w) * cp, ((i / w) | 0) * cp, cp, cp);
+      }
+      if (map.type === 'dungeon' || map.type === 'cave') { // wall line where the new floor meets rock
+        g.strokeStyle = 'rgba(20,14,10,.8)'; g.lineWidth = Math.max(2, cp * 0.12); g.beginPath();
+        for (const i of ch) {
+          if (map.tiles[i] === 0) continue; const x = (i % w) * cp, y = ((i / w) | 0) * cp, X = i % w, Y = (i / w) | 0;
+          const rock = (xx, yy) => xx < 0 || yy < 0 || xx >= w || yy >= map.h || map.tiles[yy * w + xx] === 0;
+          if (rock(X - 1, Y)) { g.moveTo(x, y); g.lineTo(x, y + cp); } if (rock(X + 1, Y)) { g.moveTo(x + cp, y); g.lineTo(x + cp, y + cp); }
+          if (rock(X, Y - 1)) { g.moveTo(x, y); g.lineTo(x + cp, y); } if (rock(X, Y + 1)) { g.moveTo(x, y + cp); g.lineTo(x + cp, y + cp); }
+        }
+        g.stroke();
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  R.refresh = function (done) {
+    const api = R.api; if (!api || !api.rerender) { done && done(); return; }
+    clearTimeout(lazyT);
+    if (!R.shown || !quickPaint()) { R.flush(done); return; }
+    R.dirty = true; lazyT = setTimeout(() => R.flush(), LAZY_MS); done && done();
+  };
+  // full re-render now (no-op when nothing is pending); done() when finished
+  R.flush = function (done) {
+    clearTimeout(lazyT);
+    const api = R.api; if (!api || !api.rerender || (!R.dirty && R.same())) { done && done(); return; }
+    R.busy = true; R.dirty = false;
+    api.rerender('rooms', () => { R.busy = false; R.shown = R.map ? R.map.tiles.slice() : null; done && done(); });
+  };
+  R.same = () => !!(R.shown && R.map && R.shown.length === R.map.tiles.length && R.map.tiles.every((t, i) => t === R.shown[i]));
+
+  // the edge nearest to a tap inside cell (cx,cy): [x,y,dx,dy] canonical edge between two cells
+  R.edgeAt = function (fx, fy) {
+    const cx = Math.floor(fx), cy = Math.floor(fy), lx = fx - cx, ly = fy - cy;
+    const d = [[lx, [cx, cy, 0, 1, -1, 0]], [1 - lx, [cx + 1, cy, 0, 1, 1, 0]], [ly, [cx, cy, 1, 0, 0, -1]], [1 - ly, [cx, cy + 1, 1, 0, 0, 1]]].sort((a, b) => a[0] - b[0])[0][1];
+    return d; // [ex, ey, edx, edy, nx, ny]: edge starts at (ex,ey) running (edx,edy); neighbour offset (nx,ny)
+  };
+  R.doorAt = (x, y, dx, dy) => (R.map.doors || []).find((d) => sameEdge(d, x, y, dx, dy)) || null;
+
+  /* ------------------------------------------------------------------ extension hooks */
+  DM.ext = DM.ext || [];
+  DM.ext.push({
+    name: 'rooms',
+    init(api) { R.api = api; },
+    onMapGenerated({ map, rec, state }) { // before the first render
+      R.map = map; ensureBase(map);
+      const src = (rec && rec.edits) || (state && state.edits) || null;
+      setEdits(src ? decode(src, map) : []);
+    },
+    onMapLoad({ map }) { R.map = map; R.dirty = false; R.shown = map.tiles.slice(); },
+    onSaveRecord(rec) { if (R.edits.length) rec.edits = R.encode(); },
+    keepRecord() { return R.edits.length > 0; },
+    onBuildState(st) { st.edits = R.encode(); },
+    onRemoteState(m) {
+      const map = R.map; if (!map || R.busy) return;
+      const incoming = decode(m.edits, map), sig = JSON.stringify(incoming);
+      if (sig === JSON.stringify(R.edits)) return;
+      setEdits(incoming); R.refresh();
+    },
+  });
+})(window);

@@ -172,6 +172,16 @@
     if (inf) return inf;
     throw new Error('map could not be drawn');
   }
+  // re-render the base layer after the map's tiles were edited (js/rooms.js): spinner, paint, refresh the layers that depend on it
+  function rerender(why, cb) {
+    if (!map) { cb && cb(); return; }
+    $('loading').classList.add('on');
+    setTimeout(() => {
+      try { info = renderMap(map); layoutStage(); ext('onRecover', { map, info, role: ROLE, why: why || 'edit' }); drawFog(); renderTokens(); }
+      catch (e) { console.error(e); toast('That change could not be drawn on this device'); }
+      $('loading').classList.remove('on'); scheduleGuard(); cb && cb();
+    }, 30);
+  }
   function recoverLayers(why) {
     if (!map) return false;
     const now = Date.now(); while (guardLog.length && now - guardLog[0] > 15000) guardLog.shift();
@@ -227,6 +237,7 @@
       try {
       map = DM.generate(type, size, seed);
       S.type = type; S.size = size; S.seed = map.seed; curKey = keyOf(type, size, map.seed);
+      ext('onMapGenerated', { map, rec: ROLE === 'dm' ? dbGet().maps[curKey] || null : null, role: ROLE }); // drawn rooms are applied before the first render
       info = renderMap(map);
       layoutStage();
       S.fog = DM.Fog.create(map); S.tokens = []; S.sel = null;
@@ -633,6 +644,7 @@
       $('loading').classList.add('on');
       setTimeout(() => {
         map = DM.generate(m.type, m.size, m.seed); curKey = key; S.type = m.type; S.size = m.size; S.seed = map.seed;
+        ext('onMapGenerated', { map, rec: null, role: ROLE, state: m });
         try { info = renderMap(map); } catch (e) { console.error(e); } layoutStage();
         S.fog = DM.Fog.create(map); els.forEach((el) => el.remove()); els.clear();
         ext('onMapLoad', { map, info, rec: null, role: ROLE });
@@ -648,6 +660,7 @@
   /* ------------------------------------------------------------ export */
   function exportPNG() {
     if (!info) return;
+    if (DM.Rooms && DM.Rooms.dirty) { DM.Rooms.flush(exportPNG); return; } // rooms drawn a moment ago: finish the real repaint first
     const c = document.createElement('canvas'); c.width = info.W; c.height = info.H;
     const x = c.getContext('2d'); x.drawImage(cMain, 0, 0);
     ext('onExportBase', x, info); // drawn paths sit between the floor and the grid
@@ -865,7 +878,7 @@
 
   /* ------------------------------------------------------------ boot */
   function boot() {
-    ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit });
+    ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit, rerender });
     if (ROLE === 'player') {
       DM.Sync.on('message', applyRemote);
       DM.Sync.initPlayer();

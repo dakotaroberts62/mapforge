@@ -592,6 +592,7 @@
       for (let k = 1; k < 4; k++) { g.beginPath(); if (horiz) { g.moveTo(px + (k * cp) / 4, py); g.lineTo(px + (k * cp) / 4, py + cp); } else { g.moveTo(px, py + (k * cp) / 4); g.lineTo(px + cp, py + (k * cp) / 4); } g.stroke(); }
     }
     for (const b of map.buildings) drawBuilding(g, cp, b, rng);
+    for (const b of map.extraBuildings || []) drawBuilding(g, cp, b, rng); // drawn rooms (js/rooms.js)
     for (const d of map.doors) drawDoor(g, cp, d);
     for (const o of map.objs) {
       switch (o.t) {

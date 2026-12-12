@@ -176,7 +176,7 @@
   }
     function sources() {
     const map = A.api && A.api.map; if (!map) return null;
-    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig() + '|' + (DM.Trees ? DM.Trees.cutKeys().length : 0);
+    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig() + '|' + (DM.Trees ? DM.Trees.cutKeys().length : 0) + '|' + (DM.Rooms ? DM.Rooms.sig() : '');
     if (!A.src || sig !== A.sig) { A.sig = sig; A.src = collect(map); }
     return A.src;
   }

@@ -34,8 +34,16 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 #drawTray .dt-strip{touch-action:pan-x}
 .dr-sizes{flex:none;display:flex;gap:3px;align-items:stretch}
 .dr-sizes button{min-width:36px;min-height:44px;padding:0 6px;font-size:15px;border-radius:10px}
-#drawTray .dt-item{width:54px}
+#drawTray .dt-item{width:48px}
+#drawTray .dt-strip{gap:4px}
 .dr-sizes button[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);color:var(--accent2);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent2)}
 .dr-row{display:flex;gap:6px;align-items:center}
 .dr-row .dt-strip{flex:1;min-width:0}
 @media (orientation:landscape) and (max-height:520px){ #drawTray .dr-row{flex:1;min-width:0} }
+
+.dr-modes{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.dr-modes[hidden]{display:none}
+.dr-modes button{flex:1 0 auto;min-height:36px;padding:0 9px;font-size:13px;border-radius:10px}
+.dr-modes button[hidden]{display:none}
+.dr-modes button[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);color:var(--accent2);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent2)}
+#drRedo:disabled,#drUndo:disabled{opacity:.4}
+#cRoomPrev{position:absolute;left:0;top:0;pointer-events:none}

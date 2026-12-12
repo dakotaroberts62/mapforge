@@ -6,6 +6,7 @@
  *   Path           -> smooth strokes (arrays of points, in cells) rendered on their own canvas #cPath between the map and the grid:
  *                     dirt trail (forest, town) or worn flagstone (dungeon, cave). Stored in saved maps (rec.paths) and synced (state.paths).
  *   Eraser         -> removes trees/rocks/bushes and path under the brush.
+ *   Room           -> carve rooms, corridors and floor into the map itself (js/rooms.js keeps the edit list), plus a door tool and Remove.
  *   Phone friendly: one finger paints, a second finger turns it into pinch/pan (app.js hands both fingers back), strokes redraw on
  *   rAF, #cPath is only allocated while paths exist (and uses the capped cell size, CPU-backed on phones). */
 (function (g) {
@@ -16,7 +17,7 @@
   const DENS = { tree: [0.8, 0.55, 0.42], rock: [0.55, 0.34, 0.26] }; // per-square chance, by brush size
   const ERASES = new Set(['tree', 'rock', 'bush']);
   const MAX_PTS = 30000, MAX_UNDO = 40, STEP = 0.3;
-  const B = { api: null, paths: [], canvas: null, drawing: false, brush: 'tree', size: 1, undo: [], collapsedByUs: false, clearArm: 0, st: null, sig: '', iconType: '', lastPub: 0 };
+  const B = { api: null, paths: [], canvas: null, drawing: false, brush: 'tree', size: 1, undo: [], redo: [], rm: 'room', rs: null, prev: null, collapsedByUs: false, clearArm: 0, st: null, sig: '', iconType: '', lastPub: 0 };
   let raf = 0;
 
   /* ------------------------------------------------------------------ helpers */
@@ -210,42 +211,163 @@
     if (!st.changed) { if (st.brush !== 'erase' && st.blocked) B.api.toast('Props go on open floor - not on walls, rock, water or doors'); return; }
     B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, genCut: st.genCut, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore });
     if (B.undo.length > MAX_UNDO) B.undo.shift();
+    B.redo = [];
     finishChange();
   }
-  function finishChange() {
+  function finishChange(rooms) {
     drawPaths();
+    if (rooms && DM.Rooms) DM.Rooms.refresh(); // the base layer is re-rendered with the edited tiles
     DM.DecorUI.commit(); // saves the record, publishes the state, redraws props + counters
     updateUI();
   }
   function undo() {
     const e = B.undo.pop(); if (!e) return;
-    const U = DM.DecorUI.state, ids = new Set(e.added);
+    const U = DM.DecorUI.state, ids = new Set(e.added), RM = DM.Rooms;
+    B.redo.push({ added: U.items.filter((i) => ids.has(i.id)), removed: e.removed, genCut: e.genCut, genBack: e.genBack, pathsAfter: e.pathsBefore ? B.paths : null, editsAfter: e.editsBefore && RM ? RM.copy() : null, orig: e });
     U.items = U.items.filter((i) => !ids.has(i.id)); for (const it of e.removed) U.items.push(it);
     if (e.pathsBefore) B.paths = e.pathsBefore;
     if (e.genCut && e.genCut.length && DM.Trees) DM.Trees.restore(e.genCut);
     if (e.genBack && DM.Trees) DM.Trees.cutItems(e.genBack.map((k) => ({ x: k % 4096, y: (k / 4096) | 0 })));
-    finishChange();
+    if (e.editsBefore && RM) RM.setEdits(e.editsBefore.map((o) => o.slice()));
+    finishChange(!!e.editsBefore);
+  }
+  function redo() {
+    const r = B.redo.pop(); if (!r) return;
+    const U = DM.DecorUI.state, rem = new Set(r.removed.map((i) => i.id)), RM = DM.Rooms;
+    U.items = U.items.filter((i) => !rem.has(i.id)).concat(r.added);
+    if (r.pathsAfter) B.paths = r.pathsAfter;
+    if (r.genCut && r.genCut.length && DM.Trees) DM.Trees.cutItems(r.genCut.map((k) => ({ x: k % 4096, y: (k / 4096) | 0 })));
+    if (r.genBack && DM.Trees) DM.Trees.setCut(new Set());
+    if (r.editsAfter && RM) RM.setEdits(r.editsAfter.map((o) => o.slice()));
+    B.undo.push(r.orig);
+    finishChange(!!r.editsAfter);
   }
   function clearDrawings() {
     const b = $('drClear'), U = DM.DecorUI.state;
     if (Date.now() - B.clearArm > 3000) { B.clearArm = Date.now(); b.textContent = 'Tap again'; setTimeout(() => { if (b) { b.textContent = '🗑'; } }, 3000); return; }
     B.clearArm = 0; b.textContent = '🗑';
     const drawn = U.items.filter((i) => i.dr), GT = DM.Trees && DM.Trees.active ? DM.Trees : null, cutBefore = GT ? GT.cutKeys() : [];
-    if (!drawn.length && !B.paths.length && !cutBefore.length) { B.api.toast('Nothing drawn on this map'); return; }
-    B.undo.push({ added: [], removed: drawn, genBack: cutBefore, pathsBefore: B.paths.slice() });
+    const RM = DM.Rooms, editsBefore = RM && RM.edits.length ? RM.copy() : null;
+    if (!drawn.length && !B.paths.length && !cutBefore.length && !editsBefore) { B.api.toast('Nothing drawn on this map'); return; }
+    B.undo.push({ added: [], removed: drawn, genBack: cutBefore, pathsBefore: B.paths.slice(), editsBefore }); B.redo = [];
+    if (editsBefore) RM.setEdits([]);
     if (GT && cutBefore.length) GT.setCut(new Set()); if (B.undo.length > MAX_UNDO) B.undo.shift();
     U.items = U.items.filter((i) => !i.dr); B.paths = [];
-    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
-    finishChange();
+    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'}${editsBefore ? ', all drawn rooms' : ''} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
+    finishChange(!!editsBefore);
   }
 
+
+  /* ------------------------------------------------------------------ rooms (js/rooms.js)
+     Room / Corridor / Floor / Door / Remove sub-modes of the Room brush. A stroke becomes one or more edit ops on the map. */
+  const RM_MODES = ['room', 'corr', 'floor', 'door', 'remove'];
+  const RM_LABEL = { dungeon: ['Room', 'Corridor', 'Floor', 'Door', 'Remove'], cave: ['Room', 'Passage', 'Floor', 'Door', 'Remove'], forest: ['Clearing', 'Trail', 'Grass', '', 'Remove'], town: ['Building', 'Lane', 'Yard', '', 'Remove'] };
+  const RM_HINT = {
+    room: (t) => (t === 'forest' ? 'Clearing · drag a rectangle to cut a clearing in the trees (tap = 3×3)' : t === 'town' ? 'Building · drag a rectangle for a new building (tap = 3×3)' : 'Room · drag a rectangle to carve a room (tap = 3×3)'),
+    corr: (t) => (t === 'forest' || t === 'town' ? 'Trail · drag for a straight or L-shaped trail (S = 1 wide, M/L = 2)' : 'Corridor · drag for a straight or L-shaped corridor (S = 1 wide, M/L = 2)'),
+    floor: () => 'Floor · paint single squares of floor',
+    door: () => 'Door · tap a wall between two rooms, or the edge between two floor squares (tap again to change or remove)',
+    remove: () => 'Remove · drag over drawn rooms and corridors to take them back',
+  };
+  const underMap = () => { const m = B.api && B.api.map; return !!m && (m.type === 'dungeon' || m.type === 'cave'); };
+  const interior = (v, max) => Math.max(1, Math.min(max - 2, v));
+  function roomPreviewCanvas() {
+    if (B.prev) return B.prev;
+    const c = document.createElement('canvas'); c.id = 'cRoomPrev'; c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;display:none;z-index:7;image-rendering:auto';
+    B.api.stage.appendChild(c); return (B.prev = c);
+  }
+  function hidePreview() { const c = B.prev; if (c) { c.style.display = 'none'; c.width = c.height = 0; } }
+  function stroke2ops(rs) {
+    const map = B.api.map, W = map.w, H = map.h, [ax, ay] = rs.a, [bx, by] = rs.b;
+    if (rs.mode === 'room') { const x0 = interior(Math.min(ax, bx), W), x1 = interior(Math.max(ax, bx), W), y0 = interior(Math.min(ay, by), H), y1 = interior(Math.max(ay, by), H); return { ops: [['r', x0, y0, x1 - x0 + 1, y1 - y0 + 1]], label: `${x1 - x0 + 1} × ${y1 - y0 + 1}`, cells: DM.Rooms.rectCells(x0, y0, x1 - x0 + 1, y1 - y0 + 1) }; }
+    if (rs.mode === 'corr') {
+      const x0 = interior(ax, W), y0 = interior(ay, H), x1 = interior(bx, W), y1 = interior(by, H), w = B.size === 0 ? 1 : 2, v = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1;
+      const { cells } = DM.Rooms.corridorCells(x0, y0, x1, y1, w, v);
+      return { ops: [['c', x0, y0, x1, y1, w, v]], label: `${Math.abs(x1 - x0) + Math.abs(y1 - y0) + 1} long · ${w} wide`, cells };
+    }
+    const flat = rs.flat; const cells = []; for (let i = 0; i < flat.length; i += 2) cells.push([flat[i], flat[i + 1]]);
+    return { ops: flat.length ? [[rs.mode === 'remove' ? 'e' : 'f', flat.slice()]] : [], label: `${cells.length} square${cells.length === 1 ? '' : 's'}`, cells };
+  }
+  function drawPreview() {
+    const rs = B.rs, map = B.api.map, info = B.api.info; if (!rs || !map || !info) return hidePreview();
+    const K = 8, c = roomPreviewCanvas(); if (c.width !== map.w * K) { c.width = map.w * K; c.height = map.h * K; }
+    c.style.width = info.W + 'px'; c.style.height = info.H + 'px'; c.style.display = 'block';
+    const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
+    const { cells, label } = stroke2ops(rs), rm = rs.mode === 'remove';
+    x.fillStyle = rm ? 'rgba(255,90,70,.38)' : 'rgba(255,211,107,.34)';
+    for (const [cx, cy] of cells) x.fillRect(cx * K, cy * K, K, K);
+    if (rs.mode === 'room' && cells.length) { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const [cx, cy] of cells) { x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy); } x.lineWidth = 2; x.strokeStyle = '#ffd36b'; x.setLineDash([5, 3]); x.strokeRect(x0 * K + 1, y0 * K + 1, (x1 - x0 + 1) * K - 2, (y1 - y0 + 1) * K - 2); }
+    if (cells.length) { const [cx, cy] = rs.b; x.font = 'bold 9px sans-serif'; x.textBaseline = 'middle'; const w = x.measureText(label).width + 6, lx = Math.max(0, Math.min(c.width - w, cx * K - w / 2)), ly = Math.max(6, (cy - 1) * K); x.fillStyle = 'rgba(20,14,8,.85)'; x.fillRect(lx, ly - 7, w, 14); x.fillStyle = '#ffd36b'; x.fillText(label, lx + 3, ly); }
+    B.hintExtra = label; $('drHint').textContent = RM_HINT[rs.mode](map.type).split(' · ')[0] + ' · ' + label;
+  }
+  function stampDisc(rs, fx, fy) {
+    const map = B.api.map;
+    for (const [cx, cy] of DM.Rooms.discCells(fx, fy, SIZES[B.size].r)) { if (cx < 0 || cy < 0 || cx >= map.w || cy >= map.h) continue; const k = cy * 4096 + cx; if (rs.set.has(k)) continue; rs.set.add(k); if (rs.flat.length < 8000) rs.flat.push(cx, cy); }
+  }
+  function roomMove(p) {
+    const map = B.api.map; if (B.rm === 'door') return;
+    if (!p.draw.started) {
+      p.draw.started = true;
+      const [sx, sy] = B.api.toCell(p.sx, p.sy), a = [Math.floor(sx), Math.floor(sy)];
+      B.rs = { mode: B.rm, a, b: a.slice(), set: new Set(), flat: [], last: [sx, sy] };
+      if (B.rm === 'floor' || B.rm === 'remove') stampDisc(B.rs, sx, sy);
+    }
+    const rs = B.rs; if (!rs) return;
+    const [fx, fy] = cellOf(p); rs.b = [Math.max(0, Math.min(map.w - 1, Math.floor(fx))), Math.max(0, Math.min(map.h - 1, Math.floor(fy)))];
+    if (rs.mode === 'floor' || rs.mode === 'remove') { const d = Math.hypot(fx - rs.last[0], fy - rs.last[1]), n = Math.max(1, Math.ceil(d / 0.4)); for (let i = 1; i <= n; i++) stampDisc(rs, rs.last[0] + (fx - rs.last[0]) * i / n, rs.last[1] + (fy - rs.last[1]) * i / n); rs.last = [fx, fy]; }
+    drawPreview();
+  }
+  function commitRoomOps(ops, msg) {
+    const RM = DM.Rooms, before = RM.copy();
+    if (!RM.addOps(ops)) { B.api.toast(msg || 'Nothing to change there'); return false; }
+    B.undo.push({ added: [], removed: [], genCut: [], editsBefore: before }); if (B.undo.length > MAX_UNDO) B.undo.shift();
+    B.redo = []; finishChange(true); return true;
+  }
+  function doorTap(fx, fy) {
+    const RM = DM.Rooms, map = B.api.map, cx = Math.floor(fx), cy = Math.floor(fy), walk = (x, y) => DM.walkable(map, x, y);
+    if (!underMap()) return;
+    if (!walk(cx, cy)) { // a wall square between two floors: open it and hang a door
+      const hz = walk(cx - 1, cy) && walk(cx + 1, cy), vt = walk(cx, cy - 1) && walk(cx, cy + 1);
+      if (!hz && !vt) { B.api.toast('Tap a wall between two rooms, or the edge between two floor squares'); return; }
+      const d = hz && (!vt || Math.abs(fy - cy - 0.5) <= Math.abs(fx - cx - 0.5)) ? [1, 0] : [0, 1];
+      commitRoomOps([['f', [cx, cy]], ['d', cx - d[0], cy - d[1], d[0], d[1], 'door']]); return;
+    }
+    const [, , , , nx, ny] = RM.edgeAt(fx, fy), nxc = cx + nx, nyc = cy + ny;
+    if (!walk(nxc, nyc)) { B.api.toast('Doors go on the edge between two floor squares, or tap a wall square'); return; }
+    const [x, y, dx, dy] = RM.canon(cx, cy, nx, ny), cur = RM.doorAt(x, y, dx, dy), order = ['none', 'door', 'locked', 'arch'], next = order[(order.indexOf(cur ? cur.kind : 'none') + 1) % 4];
+    commitRoomOps([['d', x, y, dx, dy, next]]);
+  }
+  function roomTap(p) {
+    const [fx, fy] = cellOf(p), cx = Math.floor(fx), cy = Math.floor(fy);
+    if (B.rm === 'door') return doorTap(fx, fy);
+    if (B.rm === 'corr') { B.api.toast('Drag to lay a corridor'); return; }
+    if (B.rm === 'room') { const m = B.api.map; commitRoomOps([['r', interior(cx - 1, m.w), interior(cy - 1, m.h), 3, 3]]); return; }
+    const rs = { mode: B.rm, set: new Set(), flat: [] }; stampDisc(rs, fx, fy);
+    commitRoomOps(rs.flat.length ? [[B.rm === 'remove' ? 'e' : 'f', rs.flat]] : []);
+  }
+  function roomUp(p) {
+    if (!p.draw.started) { roomTap(p); return; }
+    const rs = B.rs; B.rs = null; hidePreview(); if (!rs) return;
+    const { ops } = stroke2ops(rs); if (ops.length) commitRoomOps(ops);
+  }
+  const roomCancel = () => { B.rs = null; hidePreview(); };
+
   /* ------------------------------------------------------------------ UI */
-  const HINT = { tree: 'Trees · drag to paint a stand of trees, tap for one', rock: 'Rocks · drag to scatter rocks, tap for one', path: 'Path · drag to draw a trail', erase: 'Eraser · drag over trees, rocks and path to remove them' };
+  const HINT = { tree: 'Trees · drag to paint a stand of trees, tap for one', rock: 'Rocks · drag to scatter rocks, tap for one', path: 'Path · drag to draw a trail', erase: 'Eraser · drag over trees, rocks and path to remove them', room: 'Room' };
   function pathIcon() {
     const c = document.createElement('canvas'); c.width = c.height = 80; const x = c.getContext('2d'), map = B.api.map || { type: 'forest', seed: 'x', w: 3, h: 3 };
     x.save(); x.beginPath(); x.rect(0, 0, 80, 80); x.clip();
     const fake = { type: map.type, seed: 'icon', w: 4, h: 4 }, p = []; for (let i = 0; i <= 16; i++) { const t = i / 16; p.push([0.1 + t * 3.8, 2 + Math.sin(t * 5) * 0.7]); }
     x.scale(1, 1); paintPaths(x, [{ w: 1, p }], fake, 20); x.restore(); return c;
+  }
+  function roomIcon() {
+    const c = document.createElement('canvas'); c.width = c.height = 80; const x = c.getContext('2d'), t = (B.api.map || {}).type;
+    const under = t !== 'forest' && t !== 'town';
+    x.fillStyle = under ? '#1b1510' : '#587f3f'; x.fillRect(6, 10, 68, 60);
+    x.fillStyle = under ? '#cdbd98' : t === 'town' ? '#a07646' : '#7fae55'; x.fillRect(16, 20, 40, 34); x.fillRect(48, 34, 26, 12);
+    x.strokeStyle = 'rgba(40,28,14,.55)'; x.lineWidth = 1.5; for (let i = 1; i < 4; i++) { x.beginPath(); x.moveTo(16 + i * 10, 20); x.lineTo(16 + i * 10, 54); x.stroke(); } for (let j = 1; j < 3; j++) { x.beginPath(); x.moveTo(16, 20 + j * 11); x.lineTo(56, 20 + j * 11); x.stroke(); }
+    x.strokeStyle = '#ffd36b'; x.lineWidth = 3; x.setLineDash([6, 4]); x.strokeRect(14, 18, 44, 38); return c;
   }
   function buildBrushes() {
     const box = $('drStrip'); if (!box || !B.api.map) return; B.iconType = B.api.map.type; box.innerHTML = '';
@@ -255,7 +377,7 @@
       const l = document.createElement('span'); l.className = 'dt-lbl'; l.textContent = label; b.appendChild(l); box.appendChild(b);
     };
     const ic = (kind) => { const c = document.createElement('canvas'); c.width = c.height = 80; D.drawIcon(c.getContext('2d'), kind, 80, 0); return c; };
-    add('tree', 'Trees', ic('tree')); add('rock', 'Rocks', ic('rock')); add('path', 'Path', pathIcon()); add('erase', 'Eraser', '⌫');
+    add('tree', 'Trees', ic('tree')); add('rock', 'Rocks', ic('rock')); add('path', 'Path', pathIcon()); add('room', 'Room', roomIcon()); add('erase', 'Eraser', '⌫');
     updateUI();
   }
   function updateUI() {
@@ -263,12 +385,17 @@
     tray.hidden = !B.drawing;
     const btn = $('btnDraw'); btn.setAttribute('aria-pressed', String(B.drawing)); btn.textContent = B.drawing ? '✓ Done drawing' : '✏️ Draw';
     const n = DM.DecorUI.state.items.filter((i) => i.dr).length;
-    $('drawCount').textContent = `${n} drawn prop${n === 1 ? '' : 's'} · ${B.paths.length} path stroke${B.paths.length === 1 ? '' : 's'}`;
+    const ne = DM.Rooms ? DM.Rooms.edits.length : 0;
+    $('drawCount').textContent = `${n} drawn prop${n === 1 ? '' : 's'} · ${B.paths.length} path stroke${B.paths.length === 1 ? '' : 's'}` + (ne ? ` · ${ne} room edit${ne === 1 ? '' : 's'}` : '');
     if (!B.drawing) return;
     tray.querySelectorAll('[data-brush]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.brush === B.brush)));
     tray.querySelectorAll('[data-size]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === B.size)));
-    $('drUndo').disabled = !B.undo.length;
-    $('drHint').textContent = HINT[B.brush];
+    $('drUndo').disabled = !B.undo.length; $('drRedo').disabled = !B.redo.length;
+    const modes = $('drRoomModes'), t = B.api.map ? B.api.map.type : 'dungeon', labels = RM_LABEL[t] || RM_LABEL.dungeon;
+    modes.hidden = B.brush !== 'room';
+    if (B.rm === 'door' && !underMap()) B.rm = 'room';
+    modes.querySelectorAll('[data-rm]').forEach((b) => { const i = RM_MODES.indexOf(b.dataset.rm); b.textContent = labels[i]; b.hidden = !labels[i]; b.setAttribute('aria-pressed', String(b.dataset.rm === B.rm)); });
+    $('drHint').textContent = B.brush === 'room' ? RM_HINT[B.rm](t) : HINT[B.brush];
   }
   function startDraw() {
     const api = B.api; if (!api.map || api.pv() || B.drawing) return;
@@ -281,15 +408,16 @@
     updateUI();
   }
   function stopDraw() {
-    if (!B.drawing) return; if (B.st) endStroke(B.st);
+    if (!B.drawing) return; if (B.st) endStroke(B.st); roomCancel();
     B.drawing = false; document.body.classList.remove('draw-edit');
     if (B.collapsedByUs && $('panel').classList.contains('collapsed')) $('panelToggle').click();
     B.collapsedByUs = false; updateUI();
+    if (DM.Rooms) DM.Rooms.flush(); // finish the full repaint of any rooms drawn quickly
   }
   function buildPanel() {
     const anchor = $('decorSection') || $('tokList'); if (!anchor) return;
     const sec = document.createElement('div'); sec.id = 'drawSection';
-    sec.innerHTML = `<h3>Draw <span class="sub">(trees, rocks &amp; paths)</span></h3>
+    sec.innerHTML = `<h3>Draw <span class="sub">(trees, rocks, paths &amp; rooms)</span></h3>
       <div class="row tools"><button id="btnDraw" class="accent toggle">✏️ Draw</button></div>
       <div class="note" id="drawCount"></div>`;
     anchor.after(sec);
@@ -298,8 +426,12 @@
       <div class="dt-head">
         <div class="dt-hint" id="drHint" aria-live="polite"></div>
         <button id="drUndo" aria-label="Undo last stroke">↶</button>
+        <button id="drRedo" aria-label="Redo stroke" disabled>↷</button>
         <button id="drClear" aria-label="Clear drawings" title="Clear all drawn trees, rocks and paths">🗑</button>
         <button id="drDone" class="primary">Done</button>
+      </div>
+      <div class="dr-modes" id="drRoomModes" role="group" aria-label="Room tool" hidden>
+        <button data-rm="room">Room</button><button data-rm="corr">Corridor</button><button data-rm="floor">Floor</button><button data-rm="door">Door</button><button data-rm="remove">Remove</button>
       </div>
       <div class="dr-row">
         <div class="dt-strip" id="drStrip"></div>
@@ -310,7 +442,7 @@
     $('viewport').appendChild(tray);
     tray.addEventListener('pointerdown', (e) => e.stopPropagation());
     $('btnDraw').onclick = () => (B.drawing ? stopDraw() : startDraw());
-    $('drDone').onclick = stopDraw; $('drUndo').onclick = undo; $('drClear').onclick = clearDrawings;
+    $('drDone').onclick = stopDraw; $('drUndo').onclick = undo; $('drRedo').onclick = redo; $('drRoomModes').onclick = (e) => { const b = e.target.closest('[data-rm]'); if (!b) return; B.rm = b.dataset.rm; updateUI(); }; $('drClear').onclick = clearDrawings;
     $('drStrip').onclick = (e) => { const b = e.target.closest('[data-brush]'); if (!b) return; B.brush = b.dataset.brush; updateUI(); };
     $('drSizes').onclick = (e) => { const b = e.target.closest('[data-size]'); if (!b) return; B.size = +b.dataset.size; updateUI(); };
     // starting the decor editor (or fog brush) while drawing hands the screen over to it
@@ -330,7 +462,7 @@
     },
     onMapLoad({ map, rec }) {
       if (B.st) B.st = null;
-      B.paths = rec && rec.paths ? decodePaths(rec.paths, map) : []; B.undo = []; B.sig = '';
+      B.paths = rec && rec.paths ? decodePaths(rec.paths, map) : []; B.undo = []; B.redo = []; B.rs = null; B.sig = '';
       drawPaths(); if (B.api.ROLE === 'dm') { if (B.iconType !== map.type) buildBrushes(); updateUI(); }
     },
     onRecover() { gridSig = ''; drawPaths(); },
@@ -347,11 +479,13 @@
     onPointerDown(p) { if (!B.drawing) return false; p.draw = { started: false }; return true; },
     onPointerMove(p) {
       if (!p.draw || !p.moved) return;
+      if (B.brush === 'room') { roomMove(p); return; }
       if (!p.draw.started) { p.draw.started = true; const st = beginStroke(), [sx, sy] = B.api.toCell(p.sx, p.sy); advance(st, sx, sy, true); }
       const [cx, cy] = cellOf(p); if (B.st) advance(B.st, cx, cy, false);
     },
     onPointerUp(p) {
       if (!p.draw) return;
+      if (B.brush === 'room') { roomUp(p); return; }
       if (!p.draw.started) { // tap: exactly one prop / a path dot / one eraser dab
         const st = beginStroke(), [cx, cy] = cellOf(p);
         if (st.brush === 'tree' || st.brush === 'rock') { const x = Math.floor(cx), y = Math.floor(cy), err = tryPlace(st, x, y, true); if (err === 'occupied') B.api.toast('Something is already there'); }
@@ -360,7 +494,7 @@
       }
       if (B.st) { const [cx, cy] = cellOf(p); advance(B.st, cx, cy, true); endStroke(B.st); }
     },
-    onPointerCancel(p) { if (p.draw && p.draw.started && B.st) endStroke(B.st); },
+    onPointerCancel(p) { if (B.brush === 'room') { roomCancel(); return; } if (p.draw && p.draw.started && B.st) endStroke(B.st); },
   });
-  DM.Draw = { state: B, start: startDraw, stop: stopDraw, undo, clear: clearDrawings, paintPaths, drawPaths, encodePaths, setBrush: (b) => { B.brush = b; updateUI(); }, setSize: (s) => { B.size = s; updateUI(); } };
+  DM.Draw = { state: B, start: startDraw, stop: stopDraw, undo, clear: clearDrawings, paintPaths, drawPaths, encodePaths, redo, setBrush: (b) => { B.brush = b; updateUI(); }, setSize: (s) => { B.size = s; updateUI(); } };
 })(window);

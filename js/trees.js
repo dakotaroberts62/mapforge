@@ -69,7 +69,7 @@
       G.cut = rec && rec.cut ? DM.Trees.decode(rec.cut, map) : new Set(); G.sig = '';
       refresh();
     },
-    onRecover() { if (DM.DecorUI) DM.DecorUI.redraw(); },
+    onRecover() { G.allMap = null; refresh(); }, // tiles may have been edited (drawn rooms / clearings)
     onSaveRecord(rec) { if (G.cut.size) rec.cut = DM.Trees.encode(); },
     keepRecord() { return G.cut.size > 0; },
     onBuildState(st) { st.cut = DM.Trees.encode(); },

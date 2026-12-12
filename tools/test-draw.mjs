@@ -31,7 +31,7 @@ const order = await p.evaluate(() => [...document.getElementById('stage').childr
 check('layer order: map < path < grid < decor < night < anim < tokens < fog', order.indexOf('cMain') < order.indexOf('cPath') && order.indexOf('cPath') < order.indexOf('cGrid') && order.indexOf('cGrid') < order.indexOf('cDecor') && order.indexOf('cDecor') < order.indexOf('cNight') && order.indexOf('cNight') < order.indexOf('cAnim') && order.indexOf('cAnim') < order.indexOf('tokLayer'), order.join(','));
 await p.click('#btnDraw'); await p.waitForTimeout(400);
 const ui = await p.evaluate(() => ({ tray: !document.getElementById('drawTray').hidden, brushes: [...document.querySelectorAll('#drStrip [data-brush]')].map((b) => b.dataset.brush), sizes: document.querySelectorAll('#drSizes [data-size]').length, body: document.body.classList.contains('draw-edit'), collapsed: document.getElementById('panel').classList.contains('collapsed') }));
-check('Draw opens the tray: Trees, Rocks, Path, Eraser + S/M/L, Controls collapse on a phone', ui.tray && ui.brushes.join() === 'tree,rock,path,erase' && ui.sizes === 3 && ui.body && ui.collapsed, JSON.stringify(ui));
+check('Draw opens the tray: Trees, Rocks, Path, Room, Eraser + S/M/L, Controls collapse on a phone', ui.tray && ui.brushes.join() === 'tree,rock,path,room,erase' && ui.sizes === 3 && ui.body && ui.collapsed, JSON.stringify(ui));
 const iconsOk = await p.evaluate(() => [...document.querySelectorAll('#drStrip canvas')].every((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++; return n > 300; }));
 check('brush icons reuse the real tree / rock / path art', iconsOk);
 

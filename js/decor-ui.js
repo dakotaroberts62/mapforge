@@ -26,6 +26,8 @@
   }
   // generated trees / bushes / boulders (js/trees.js) share this layer, drawn with the same decor art as drawn props
   const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(items) : items);
+  // the seeded auto layout is computed on the generated map (drawn rooms don't reshuffle it)
+  const scatterBase = (m) => D.scatter(m && m._base ? Object.assign({}, m, { tiles: m._base, doors: m._baseDoors || m.doors, buildings: m._baseBuildings || m.buildings, newRooms: [], extraBuildings: [] }) : m);
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
@@ -46,7 +48,7 @@
   /* ---------------------------------------------------------------- state changes */
   function commit() { U.edited = true; U.api.saveMap(); U.api.publish(); redraw(); updateUI(); }
   function setItems(items, edited) { U.items = items; U.edited = edited; U.sel = null; redraw(); updateUI(); }
-  function autoScatter() { const m = U.api.map; if (!m) return; U.items = D.scatter(m); U.sel = null; commit(); U.api.toast(`Scattered ${U.items.length} props (same seed = same layout)`); }
+  function autoScatter() { const m = U.api.map; if (!m) return; U.items = scatterBase(m); U.sel = null; commit(); U.api.toast(`Scattered ${U.items.length} props (same seed = same layout)`); }
   function placeAt(kind, x, y) {
     const f = D.footprint(kind, U.rot);
     // centre multi-cell props on the tapped cell
@@ -178,7 +180,7 @@
     $('chkDecorAuto').onchange = (e) => {
       U.auto = e.target.checked; saveSetting();
       // an untouched map follows the setting right away; edited maps keep their props
-      if (!U.edited && U.api.map) { U.items = U.auto ? D.scatter(U.api.map) : []; U.sel = null; redraw(); U.api.publish(); }
+      if (!U.edited && U.api.map) { U.items = U.auto ? scatterBase(U.api.map) : []; U.sel = null; redraw(); U.api.publish(); }
       updateUI();
     };
   }
@@ -198,7 +200,7 @@
       U.sel = null; U.light = undefined;
       if (role !== 'dm') { U.items = []; U.edited = false; redraw(); return; }
       if (rec && rec.decor) setItems(D.decode(rec.decor), true);
-      else setItems(U.auto ? D.scatter(map) : [], false);
+      else setItems(U.auto ? scatterBase(map) : [], false);
       if (U.editing) buildStrip();
     },
     onRecover() { U.light = undefined; redraw(); },

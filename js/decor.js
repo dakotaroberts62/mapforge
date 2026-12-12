@@ -68,6 +68,7 @@
   const FLOORISH = new Set([T.FLOOR, T.GRASS, T.PATH, T.COBBLE, T.WBLD, T.FIELD, T.GARDEN, T.BRIDGE].filter((t) => t !== undefined)); // [town-organic] new town ground tiles
   const RUG_OK_ON = new Set(['chest', 'table', 'bed', 'barrel']);
   const cache = new WeakMap();
+  const invalidate = (map) => cache.delete(map); // map tiles/doors edited (js/rooms.js)
   function info(map) {
     let c = cache.get(map); if (c) return c;
     const { w, h } = map, N = w * h, idx = (x, y) => y * w + x;
@@ -645,6 +646,6 @@
   DM.Decor = {
     VERSION, KINDS, THEMES, ALL, themeSet, themeOrder, footprint, cells, layerOf, itemAt, nextId,
     placementError, canPlace, place, move, rotate, remove, scatter, encode, decode, draw, drawItem, drawIcon,
-    _info: info,
+    _info: info, invalidate,
   };
 })(window);

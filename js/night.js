@@ -154,7 +154,7 @@
     c.style.display = on ? '' : 'none';
     syncButtons();
     if (!on) { N.sig = ''; return; }
-    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorLights().map((d) => d.kind + d.x + ',' + d.y).join(';');
+    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorLights().map((d) => d.kind + d.x + ',' + d.y).join(';') + '|' + (DM.Rooms ? DM.Rooms.sig() : '');
     if (!force && sig === N.sig) return;
     N.sig = sig;
     if (c.width !== map.w * K || c.height !== map.h * K) { c.width = map.w * K; c.height = map.h * K; }

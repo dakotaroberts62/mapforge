@@ -962,10 +962,11 @@
       for (let i = 0; i < nPool; i++) { const r = shuffled[i]; lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); }
       if (!rooms.length) { // cave: seeded pools on floor
         const fl = [];
-        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (K(x, y) === 'floor') fl.push([x, y]);
+        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (K(x, y) === 'floor' && !(map._base && map._base[y * map.w + x] !== DM.T.FLOOR)) fl.push([x, y]); // generated floor only: drawn rooms don't move the seeded pools
         const n = map.size === 'large' ? 8 : 5;
         for (let i = 0; i < n && fl.length; i++) { const [x, y] = fl.splice(rng.int(0, fl.length - 1), 1)[0]; lights.push([(x + 0.5) * cp, (y + 0.5) * cp, 3.4]); }
       }
+      for (const r of map.newRooms || []) lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); // drawn rooms (js/rooms.js) get a light pool too
       for (const [x, y, rc] of lights) {
         const R = rc * cp, gr = ax.createRadialGradient(x, y, 0, x, y, R);
         gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.55, 'rgba(0,0,0,.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -999,7 +1000,7 @@
     for (let i = 0; i < str.length; i++) mix(str.charCodeAt(i));
     const tl = map.tiles || [];
     for (let i = 0; i < tl.length; i++) mix(tl[i] | 0);
-    const extra = JSON.stringify([map.objs || [], map.doors || [], map.buildings || [], map.rooms || []]);
+    const extra = JSON.stringify([map.objs || [], map.doors || [], map.buildings || [], map.rooms || [], map.newRooms || [], map.extraBuildings || []]);
     for (let i = 0; i < extra.length; i++) mix(extra.charCodeAt(i));
     return (h >>> 0).toString(36) + ':' + str;
   }
