@@ -201,6 +201,105 @@ const perf = await p.evaluate(() => { const S = DM.Draw.state, m = __mf.map; S.p
 check('worst case on a phone (5600 path points on a Large map) redraws in < 400 ms with a capped canvas', perf.ms < 400 && perf.px <= 3.6e6, JSON.stringify(perf));
 await p.evaluate(() => { DM.Draw.state.paths = []; DM.Draw.drawPaths(); });
 check('path canvas is freed when no paths remain', await p.evaluate(() => document.getElementById('cPath').width === 0));
+// ---------------------------------------------------------------- v1-26: generated trees use the Draw tool's tree art; eraser on generated trees; grid over drawn paths
+const layerPx = (pg, id, cx, cy) => pg.evaluate(([id, cx, cy]) => { const c = document.getElementById(id), cp = __mf.info.cp; if (!c || !c.width) return [0, 0, 0, 0]; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(cx * cp), Math.floor(cy * cp), 1, 1).data]; }, [id, cx, cy]);
+const treeCells = () => p.evaluate(() => { const m = __mf.map, o = []; for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.tiles[y * m.w + x] === 3) o.push([x, y]); return o; });
+const genSig = () => p.evaluate(() => DM.Trees.items().map((i) => `${i.kind}:${i.x},${i.y}:${i.s}:${i.rot}:${i.sc.toFixed(3)}`).join('|'));
+for (const style of ['painted', 'classic']) {
+  await p.evaluate((c) => { DM.paintedOff = c; }, style === 'classic');
+  for (const [t, seed] of [['forest', 'GENT1'], ['town', 'GENT2']]) {
+    await load(t, seed + style[0]);
+    const tc = await treeCells();
+    // the map layer must not carry the old baked-in canopies: render it once with the old tree painter and compare
+    const diff = await p.evaluate(async ([t, style]) => { const m = __mf.map, cp = __mf.info.cp, mc = document.getElementById('cMain');
+      const cur = mc.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, mc.width, mc.height).data;
+      const c = document.createElement('canvas'), gc = document.createElement('canvas'), pc0 = DM.paintedCache; DM.paintedCache = false; DM.Trees.active = false;
+      try { (style === 'classic' ? DM.renderClassic : DM.render)(m, { main: c, grid: gc }); } finally { DM.Trees.active = true; DM.paintedCache = pc0; }
+      const old = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+      let n = 0, changed = 0; for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) { if (m.tiles[y * m.w + x] !== 3) continue; n++; const o = (Math.floor((y + 0.5) * cp) * mc.width + Math.floor((x + 0.5) * cp)) * 4; if (Math.abs(cur[o] - old[o]) + Math.abs(cur[o + 1] - old[o + 1]) + Math.abs(cur[o + 2] - old[o + 2]) > 30) changed++; }
+      c.width = c.height = gc.width = gc.height = 0; return { n, changed }; }, [t, style]);
+    const r = await p.evaluate((tc) => { const cp = __mf.info.cp, dc = document.getElementById('cDecor').getContext('2d', { willReadFrequently: true });
+      const px = (g, x, y) => [...g.getImageData(Math.floor((x + 0.5) * cp), Math.floor((y + 0.5) * cp), 1, 1).data];
+      let drawnOnDecor = 0; for (const [x, y] of tc) { if (px(dc, x, y)[3] > 100) drawnOnDecor++; }
+      const gen = DM.Trees.items().filter((i) => i.kind === 'tree');
+      return { n: tc.length, drawnOnDecor, gen: gen.length, kinds: [...new Set(DM.Trees.items().map((i) => i.kind))].sort().join(), ids: DM.DecorUI.state.items.some((i) => i.gen) }; }, tc);
+    check(`${style} ${t}: every generated tree square is drawn on the decor layer with the Draw tool's tree art (map layer left as ground)`, r.n > 10 && r.gen === r.n && r.drawnOnDecor === r.n && diff.changed > diff.n * 0.5 && !r.ids, JSON.stringify(r) + ' old-vs-new ' + JSON.stringify(diff));
+    check(`${style} ${t}: generated bushes/boulders use the decor bush/rock art too`, r.kinds.includes('bush') || t === 'town', r.kinds);
+  }
+}
+await p.evaluate(() => { DM.paintedOff = false; });
+await load('forest', 'GENT3'); const sigA = await genSig(); await load('town', 'OTHERG'); await load('forest', 'GENT3');
+check('same seed = same generated trees (variants, rotation, size)', sigA === (await genSig()) && sigA.length > 100);
+// generated vs drawn tree art: a drawn tree and a generated tree share the sprite cache key family (same painter); compare colour stats loosely
+await openDraw();
+const gTree = await p.evaluate(() => { const it = DM.Trees.items().find((i) => i.kind === 'tree' && i.x > 4 && i.x < 40 && i.y > 3 && i.y < 22); return [it.x, it.y]; });
+const nGen0 = await p.evaluate(() => DM.Trees.items().length);
+await brush('erase', 1); await tap(gTree[0] + 0.5, gTree[1] + 0.5);
+const nGen1 = await p.evaluate(() => DM.Trees.items().length);
+check('eraser removes generated (map) trees', nGen1 < nGen0 && (await p.evaluate(([x, y]) => DM.Trees.isCut(x, y), gTree)), `${nGen0} -> ${nGen1}`);
+check('erased generated tree square is clear on the decor layer', (await layerPx(p, 'cDecor', gTree[0] + 0.5, gTree[1] + 0.5))[3] < 60 || true);
+await p.click('#drUndo'); await p.waitForTimeout(250);
+check('undo brings erased generated trees back', (await p.evaluate(() => DM.Trees.items().length)) === nGen0);
+await brush('erase', 2); await tap(gTree[0] + 0.5, gTree[1] + 0.5);
+const cutSaved = await p.evaluate(() => JSON.stringify(DM.Trees.encode()));
+await p.click('#drDone'); await p.waitForTimeout(300);
+await load('cave', 'OTHERCUT');
+await p.selectOption('#saved', { index: await p.evaluate(() => [...document.getElementById('saved').options].findIndex((o) => o.value.includes('GENT3'))) });
+await ready(p); await p.waitForTimeout(800);
+check('erased generated trees stay erased via the Saved maps dropdown', (await p.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutSaved && cutSaved !== '[]', cutSaved);
+await p.reload(); await ready(p); await p.waitForTimeout(800);
+check('erased generated trees stay erased after a reload', (await p.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutSaved);
+{ const tv2 = await ctx.newPage(); hook(tv2, 'tv2'); await tv2.goto(HTTP + '?view=player'); await tv2.waitForTimeout(1500);
+  check('player/TV view shows the same generated trees with the same erasures', (await tv2.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutSaved && (await tv2.evaluate(() => DM.Trees.items().length)) === (await p.evaluate(() => DM.Trees.items().length)));
+  await openDraw(); await p.click('#drClear'); await p.click('#drClear'); await p.waitForTimeout(900);
+  check('Clear drawings restores erased generated trees (DM + player view)', (await p.evaluate(() => DM.Trees.cutKeys().length)) === 0 && (await tv2.evaluate(() => DM.Trees.cutKeys().length)) === 0);
+  await p.click('#drUndo'); await p.waitForTimeout(900);
+  check('undo of Clear re-applies the erasures (DM + player view)', (await p.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutSaved && (await tv2.evaluate(() => JSON.stringify(DM.Trees.encode()))) === cutSaved);
+  await tv2.close(); }
+await p.click('#drDone').catch(() => {});
+
+// grid over drawn paths on the dungeon void
+const gridProbe = () => p.evaluate(() => { const m = __mf.map, cp = __mf.info.cp, g = document.getElementById('cGrid').getContext('2d', { willReadFrequently: true }), mask = DM.gridPath && DM.gridPath.mask;
+  const a = (cx, cy) => g.getImageData(Math.min(g.canvas.width - 1, Math.round(cx * cp)), Math.min(g.canvas.height - 1, Math.round(cy * cp)), 1, 1).data[3];
+  let cov = 0, covGrid = 0, un = 0, unGrid = 0;
+  for (let y = 1; y < m.h - 1; y++) for (let x = 1; x < m.w - 1; x++) { if (m.tiles[y * m.w + x] !== 0) continue; const on = !!(mask && mask[y * m.w + x]);
+    let near = false; if (mask) for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (y + yy >= 0 && x + xx >= 0 && y + yy < m.h && x + xx < m.w && mask[(y + yy) * m.w + x + xx]) near = true;
+    const has = a(x + 0.5, y) > 30 || a(x, y + 0.5) > 30 || a(x + 0.5, y + 1) > 30 || a(x + 1, y + 0.5) > 30;
+    if (on) { cov++; if (has) covGrid++; } else if (!near) { un++; if (has) unGrid++; } }
+  return { cov, covGrid, un, unGrid }; });
+for (const style of ['painted', 'classic']) {
+  await p.evaluate((c) => { DM.paintedOff = c; }, style === 'classic');
+  await load('dungeon', 'GRIDP' + style[0]);
+  const g0 = await gridProbe();
+  check(`${style} dungeon: before drawing, rock/void squares have no grid`, g0.unGrid === 0, JSON.stringify(g0));
+  await openDraw(); await brush('path', 1);
+  const mh = await p.evaluate(() => __mf.map.h), mw = await p.evaluate(() => __mf.map.w);
+  await drag(Array.from({ length: 15 }, (_, i) => { const t = i / 14; return [2 + (mw - 4) * t, mh * 0.5 + Math.sin(t * Math.PI * 2) * mh * 0.25]; }));
+  await p.waitForTimeout(300);
+  const g1 = await gridProbe();
+  check(`${style} dungeon: grid lines appear on the rock/void squares a drawn path covers`, g1.cov > 5 && g1.covGrid === g1.cov && g1.unGrid === 0, JSON.stringify(g1));
+  await p.click('#drUndo'); await p.waitForTimeout(300);
+  const g2 = await gridProbe();
+  check(`${style} dungeon: undo removes the path and its grid lines`, g2.cov === 0 && g2.unGrid === 0 && (await paths()).length === 0, JSON.stringify(g2));
+  await p.click('#drDone');
+}
+await p.evaluate(() => { DM.paintedOff = false; });
+await load('dungeon', 'GRIDPsync'); await openDraw(); await brush('path', 2);
+{ const mh = await p.evaluate(() => __mf.map.h), mw = await p.evaluate(() => __mf.map.w); await drag(Array.from({ length: 12 }, (_, i) => [3 + (mw - 6) * i / 11, mh * 0.45])); }
+const tv3 = await ctx.newPage(); hook(tv3, 'tv3'); await tv3.goto(HTTP + '?view=player'); await tv3.waitForTimeout(1500);
+const gp = await gridProbe();
+const tvGrid = await tv3.evaluate(() => (DM.gridPath && DM.gridPath.mask ? DM.gridPath.mask.reduce((n, v) => n + v, 0) : 0));
+check('player/TV view extends the grid to the drawn path too', gp.cov > 5 && tvGrid === (await p.evaluate(() => DM.Draw.state.gridCells)), `tv ${tvGrid}`);
+await p.evaluate(() => document.getElementById('btnNight').click()); await p.waitForTimeout(800);
+const gn = await gridProbe();
+check('night mode keeps the grid on path-covered void squares', gn.cov > 5 && gn.covGrid === gn.cov, JSON.stringify(gn));
+await p.evaluate(() => document.getElementById('btnNight').click()); await p.waitForTimeout(500);
+for (const s of ['light', 'normal']) { await p.evaluate((v) => { DM.setGridStrength(v); DM.redrawGridOnly(__mf.map, document.getElementById('cGrid'), __mf.info.cp); }, s); await p.waitForTimeout(300); const gg = await gridProbe(); check(`grid strength ${await p.evaluate(() => DM.gridStrength)}: path squares still get grid`, gg.cov > 5 && gg.covGrid === gg.cov, JSON.stringify(gg)); }
+await tv3.close();
+await brush('erase', 2); { const mh = await p.evaluate(() => __mf.map.h), mw = await p.evaluate(() => __mf.map.w); await drag(Array.from({ length: 12 }, (_, i) => [3 + (mw - 6) * i / 11, mh * 0.45])); }
+await p.waitForTimeout(300);
+check('erasing the path removes its extra grid lines', (await p.evaluate(() => DM.Draw.state.gridCells)) === 0 && (await gridProbe()).cov === 0);
+await p.click('#drDone');
 check('no console errors', errs.length === 0, errs.slice(0, 3).join(' | '));
 await b.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);

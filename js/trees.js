@@ -1,0 +1,81 @@
+/* MapForge – generated trees, bushes and boulders drawn with the Draw tool's art (decor-art.js), so the trees the map
+ * generator makes look the same as the ones you paint with ✏️ Draw.
+ *
+ *   - The renderers (render.js classic, render-painted.js) skip their own baked-in tree canopies / bush / boulder objects
+ *     while DM.Trees.active; the ground under tree squares is plain grass in both, so nothing else changes.
+ *   - Each TREE square gets one decor 'tree' (seeded variant / rotation / slight size + offset jitter from the map seed),
+ *     each map 'bush' / 'boulder' object one decor 'bush' / 'rock'. They are drawn on the decor layer (#cDecor), under the
+ *     night overlay, so they share the drawn props' night shading, and the canopy animation still finds them (tiles unchanged).
+ *   - The Draw tool's eraser can remove generated trees/bushes/boulders: the squares are kept per map (rec.cut / state.cut),
+ *     saved with the map, synced to the player/TV view and included in undo. The squares themselves stay TREE tiles
+ *     (blocked, same stats), so the map layout and seed behaviour are untouched. */
+(function (g) {
+  'use strict';
+  const DM = g.DM, T = DM.T;
+  const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const seedOf = (map) => { let h = 11; const s = String((map && map.seed) || '') + '|' + (map && map.type); for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
+  const G = { api: null, map: null, cut: new Set(), all: [], list: [], sig: '' };
+  DM.Trees = {
+    active: true,
+    state: G,
+    key: (x, y) => y * 4096 + x,
+    // generated items still standing (after erasures)
+    items() { return G.list; },
+    isCut(x, y) { return G.cut.has(y * 4096 + x); },
+    rebuild,
+    encode: () => [...G.cut].sort((a, b) => a - b),
+    decode(arr, map) { const s = new Set(); if (Array.isArray(arr)) for (const k of arr) if (Number.isInteger(k) && k >= 0 && (!map || ((k / 4096) | 0) < map.h && (k % 4096) < map.w)) s.add(k); return s; },
+    // generated item centred on cell x,y (tree tile or bush/boulder object), or null
+    at(x, y) { return G.list.find((it) => it.x === x && it.y === y) || null; },
+    cutItems(items) { let n = 0; for (const it of items) { const k = it.y * 4096 + it.x; if (!G.cut.has(k)) { G.cut.add(k); n++; } } if (n) rebuild(); return n; },
+    restore(keys) { let n = 0; for (const k of keys) if (G.cut.delete(k)) n++; if (n) rebuild(); return n; },
+    cutKeys: () => [...G.cut],
+    setCut(set) { G.cut = set; rebuild(); },
+  };
+
+  function buildAll(map) {
+    const salt = seedOf(map), out = [], w = map.w;
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < w; x++) {
+      if (map.tiles[y * w + x] !== T.TREE) continue;
+      const r1 = hash(x, y, salt), r2 = hash(x + 101, y - 57, salt + 3), r3 = hash(x - 13, y + 29, salt + 7), r4 = hash(x + 7, y + 3, salt + 9);
+      // edge trees (next to open ground) a touch smaller, inner woods full size: keeps the canopy clusters readable
+      let edge = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= map.h || map.tiles[yy * w + xx] !== T.TREE) { edge = true; break; } }
+      out.push({ id: 'g' + (y * w + x), kind: 'tree', x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
+        sc: (edge ? 0.9 : 0.97) + r4 * 0.14, dx: (hash(x, y, salt + 21) - 0.5) * 0.16, dy: (hash(x, y, salt + 22) - 0.5) * 0.16 });
+    }
+    for (const o of map.objs || []) {
+      if (o.t !== 'bush' && o.t !== 'boulder') continue;
+      const x = o.x, y = o.y; if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+      const sd = (o.seed | 0) || 1;
+      out.push({ id: 'go' + x + '_' + y, kind: o.t === 'bush' ? 'bush' : 'rock', x, y, rot: Math.floor(hash(sd, x, salt) * 4), s: Math.floor(hash(sd, y, salt + 1) * 6), gen: 1,
+        sc: o.t === 'boulder' ? 0.95 + Math.min(1.6, o.s || 1) * 0.2 : 0.95 + hash(sd, 3, salt) * 0.15, dx: 0, dy: 0 });
+    }
+    return out;
+  }
+  function rebuild() {
+    const map = G.map; if (!map) { G.all = []; G.list = []; return; }
+    if (G.allMap !== map) { G.all = buildAll(map); G.allMap = map; }
+    G.list = G.cut.size ? G.all.filter((it) => !G.cut.has(it.y * 4096 + it.x)) : G.all;
+  }
+  function refresh() { rebuild(); if (DM.DecorUI) DM.DecorUI.redraw(); }
+
+  DM.ext = DM.ext || [];
+  DM.ext.push({
+    name: 'trees',
+    init(api) { G.api = api; },
+    onMapLoad({ map, rec }) {
+      G.map = map; G.allMap = null;
+      G.cut = rec && rec.cut ? DM.Trees.decode(rec.cut, map) : new Set(); G.sig = '';
+      refresh();
+    },
+    onRecover() { if (DM.DecorUI) DM.DecorUI.redraw(); },
+    onSaveRecord(rec) { if (G.cut.size) rec.cut = DM.Trees.encode(); },
+    keepRecord() { return G.cut.size > 0; },
+    onBuildState(st) { st.cut = DM.Trees.encode(); },
+    onRemoteState(m) {
+      const sig = JSON.stringify(m.cut || []); if (sig === G.sig) return; G.sig = sig;
+      G.cut = DM.Trees.decode(m.cut, G.map); refresh();
+    },
+  });
+})(window);

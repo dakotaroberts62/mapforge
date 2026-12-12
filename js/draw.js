@@ -90,21 +90,53 @@
   }
   function drawPaths() {
     const api = B.api, c = B.canvas, info = api && api.info, map = api && api.map; if (!c || !info || !map) return;
-    if (!B.paths.length) { if (c.width) c.width = c.height = 0; c.style.display = 'none'; return; }
+    if (!B.paths.length) { if (c.width) c.width = c.height = 0; c.style.display = 'none'; syncGrid(); return; }
     c.style.display = 'block';
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
     const t0 = performance.now(); paintPaths(x, B.paths, map, info.cp); B.lastMs = performance.now() - t0;
+    syncGrid();
   }
-  function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawPaths(); if (DM.DecorUI) DM.DecorUI.redraw(); }); }
+  /* Grid over drawn paths: squares the path actually covers (disc overlaps the square) get grid lines, even on rock/void/trees.
+     Re-strokes only the grid layer, and only when the covered set changed. */
+  function pathMask(map) {
+    const W = map.w, H = map.h, m = new Uint8Array(W * H), salt = seedOf(map), under = map.type === 'dungeon' || map.type === 'cave';
+    const edgeW = under ? 0.05 : 0.075, jit = under ? 0.035 : 0.12;
+    for (const s of B.paths) {
+      const r = SIZES[s.w].pw / 2, p = s.p;
+      for (let i = 0; i < p.length; i++) {
+        const a = i ? p[i - 1] : p[0], b = p[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = i ? Math.max(1, Math.ceil(d / 0.16)) : 1;
+        for (let k = 1; k <= n; k++) {
+          const t = i ? k / n : 1, px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+          const rr = r * (1 + (hash(Math.round(px * 7), Math.round(py * 7), salt) - 0.5) * 2 * jit) + edgeW;
+          for (let cy = Math.max(0, Math.floor(py - rr)); cy <= Math.min(H - 1, Math.floor(py + rr)); cy++) for (let cx = Math.max(0, Math.floor(px - rr)); cx <= Math.min(W - 1, Math.floor(px + rr)); cx++) {
+            const qx = Math.max(cx, Math.min(px, cx + 1)), qy = Math.max(cy, Math.min(py, cy + 1));
+            if ((qx - px) * (qx - px) + (qy - py) * (qy - py) <= rr * rr) m[cy * W + cx] = 1;
+          }
+        }
+      }
+    }
+    return m;
+  }
+  let gridSig = '';
+  function syncGrid() {
+    const api = B.api, map = api && api.map, info = api && api.info; if (!map || !info) return;
+    const m = B.paths.length ? pathMask(map) : null;
+    let sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + ':'; if (m) { for (let i = 0; i < m.length; i++) if (m[i]) sig += i + ','; } else sig += '-';
+    DM.gridPath = m ? { w: map.w, h: map.h, mask: m } : null;
+    B.gridCells = m ? m.reduce((n, v) => n + v, 0) : 0;
+    if (sig === gridSig) return; gridSig = sig;
+    try { if (DM.redrawGridOnly) DM.redrawGridOnly(map, document.getElementById('cGrid'), info.cp); } catch (e) { console.warn(e); }
+  }
+  function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawPaths(); syncGrid(); if (DM.DecorUI) DM.DecorUI.redraw(); }); }
 
   /* ------------------------------------------------------------------ painting */
   const cellsOf = (list) => { const s = new Set(); for (const it of list) if (D.layerOf(it.kind) === 'obj') for (const [x, y] of D.cells(it)) s.add(y * 1e4 + x); return s; };
   function beginStroke() {
     const U = DM.DecorUI.state, map = B.api.map, items = U.items;
     let n = 0; for (const it of items) { const m = /^d(\d+)$/.exec(it.id || ''); if (m) n = Math.max(n, +m[1]); }
-    B.st = { brush: B.brush, size: B.size, added: [], removed: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
+    B.st = { brush: B.brush, size: B.size, added: [], removed: [], genCut: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
     return B.st;
   }
   function tryPlace(st, x, y, force) {
@@ -138,6 +170,12 @@
       if (cur.length) out.push({ w: s.w, p: cur });
     }
     if (touched) { B.paths = out; st.changed = true; }
+    // generated trees / bushes / boulders (js/trees.js) can be erased too; remember which so undo can restore them
+    const GT = DM.Trees;
+    if (GT && GT.active) {
+      const hit = GT.items().filter((it) => Math.hypot(it.x + 0.5 - cx, it.y + 0.5 - cy) <= R + (it.kind === 'tree' ? 0.2 : 0));
+      if (hit.length) { for (const it of hit) st.genCut.push(it.y * 4096 + it.x); GT.cutItems(hit); st.changed = true; }
+    }
   }
   function applyAt(st, cx, cy) {
     if (st.brush === 'erase') return eraseDisc(st, cx, cy);
@@ -170,7 +208,7 @@
     if (!st) return;
     B.st = null;
     if (!st.changed) { if (st.brush !== 'erase' && st.blocked) B.api.toast('Props go on open floor - not on walls, rock, water or doors'); return; }
-    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore });
+    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, genCut: st.genCut, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore });
     if (B.undo.length > MAX_UNDO) B.undo.shift();
     finishChange();
   }
@@ -184,17 +222,20 @@
     const U = DM.DecorUI.state, ids = new Set(e.added);
     U.items = U.items.filter((i) => !ids.has(i.id)); for (const it of e.removed) U.items.push(it);
     if (e.pathsBefore) B.paths = e.pathsBefore;
+    if (e.genCut && e.genCut.length && DM.Trees) DM.Trees.restore(e.genCut);
+    if (e.genBack && DM.Trees) DM.Trees.cutItems(e.genBack.map((k) => ({ x: k % 4096, y: (k / 4096) | 0 })));
     finishChange();
   }
   function clearDrawings() {
     const b = $('drClear'), U = DM.DecorUI.state;
     if (Date.now() - B.clearArm > 3000) { B.clearArm = Date.now(); b.textContent = 'Tap again'; setTimeout(() => { if (b) { b.textContent = '🗑'; } }, 3000); return; }
     B.clearArm = 0; b.textContent = '🗑';
-    const drawn = U.items.filter((i) => i.dr);
-    if (!drawn.length && !B.paths.length) { B.api.toast('Nothing drawn on this map'); return; }
-    B.undo.push({ added: [], removed: drawn, pathsBefore: B.paths.slice() }); if (B.undo.length > MAX_UNDO) B.undo.shift();
+    const drawn = U.items.filter((i) => i.dr), GT = DM.Trees && DM.Trees.active ? DM.Trees : null, cutBefore = GT ? GT.cutKeys() : [];
+    if (!drawn.length && !B.paths.length && !cutBefore.length) { B.api.toast('Nothing drawn on this map'); return; }
+    B.undo.push({ added: [], removed: drawn, genBack: cutBefore, pathsBefore: B.paths.slice() });
+    if (GT && cutBefore.length) GT.setCut(new Set()); if (B.undo.length > MAX_UNDO) B.undo.shift();
     U.items = U.items.filter((i) => !i.dr); B.paths = [];
-    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'} and all paths (Undo brings them back)`);
+    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
     finishChange();
   }
 
@@ -292,7 +333,7 @@
       B.paths = rec && rec.paths ? decodePaths(rec.paths, map) : []; B.undo = []; B.sig = '';
       drawPaths(); if (B.api.ROLE === 'dm') { if (B.iconType !== map.type) buildBrushes(); updateUI(); }
     },
-    onRecover() { drawPaths(); },
+    onRecover() { gridSig = ''; drawPaths(); },
     onSaveRecord(rec) { if (B.paths.length) rec.paths = encodePaths(); },
     keepRecord() { return B.paths.length > 0; },
     onBuildState(st) { st.paths = encodePaths(); },

@@ -149,7 +149,7 @@
     let floorN = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const t = map.tiles[y * w + x];
-      if (t === T.TREE) S.trees.push({ x: x + 0.5, y: y + 0.5, ph: ph() });
+      if (t === T.TREE && !(DM.Trees && DM.Trees.isCut(x, y))) S.trees.push({ x: x + 0.5, y: y + 0.5, ph: ph() }); // erased generated trees (js/trees.js) don't sway
       else if (t === T.FLOOR) floorN++;
     }
     for (const d of items()) if (d.kind === 'tree') S.trees.push({ x: d.x + 0.5, y: d.y + 0.5, ph: ph() });
@@ -176,7 +176,7 @@
   }
     function sources() {
     const map = A.api && A.api.map; if (!map) return null;
-    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig();
+    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig() + '|' + (DM.Trees ? DM.Trees.cutKeys().length : 0);
     if (!A.src || sig !== A.sig) { A.sig = sig; A.src = collect(map); }
     return A.src;
   }

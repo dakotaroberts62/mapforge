@@ -436,16 +436,19 @@
   };
 
   DM.drawGridClassic = (map, gc, cp) => drawGrid(map, gc, cp);
+  // (x, y) -> true if a drawn path covers that square. DM.gridPath = { map, mask: Uint8Array } set by js/draw.js.
+  DM.gridPathCell = (map) => { const gp = DM.gridPath; if (!gp || !gp.mask || gp.w !== map.w || gp.h !== map.h) return () => false; const m = gp.mask, W = map.w; return (x, y) => x >= 0 && y >= 0 && x < W && y < map.h && m[y * W + x] === 1; };
   function drawGrid(map, gc, cp) {
     const W = map.w, H = map.h, under = UNDER(map.type);
     const open = (x, y) => map.tiles[y * W + x] !== T.ROCK;
+    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
     DM.drawGridLines(gc, cp, under, (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-        if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
+        if (under && !(x > 0 && x < W && ((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y)))) continue;
         p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
       }
       for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-        if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
+        if (under && !(y > 0 && y < H && ((open(x, y - 1) && open(x, y)) || pc(x, y - 1) || pc(x, y)))) continue;
         p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
       }
     });
@@ -593,8 +596,8 @@
     for (const o of map.objs) {
       switch (o.t) {
         case 'chest': drawChest(g, cp, o); break;
-        case 'boulder': drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
-        case 'bush': drawBush(g, cp, o); break;
+        case 'boulder': if (!(DM.Trees && DM.Trees.active)) drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
+        case 'bush': if (!(DM.Trees && DM.Trees.active)) drawBush(g, cp, o); break;
         case 'campfire': drawCampfire(g, cp, o); break;
         case 'log': drawLog(g, cp, o); break;
         case 'fountain': drawFountain(g, cp, o); break;
@@ -609,8 +612,10 @@
     const tr = DM.makeRng(map.seed + '|trees');
     const trees = [];
     for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (at2(x, y) === T.TREE) trees.push([x, y, tr.int(1, 1e9)]);
-    for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), true);
-    for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), false);
+    if (!(DM.Trees && DM.Trees.active)) { // generated trees are drawn with the decor tree art on the decor layer (js/trees.js)
+      for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), true);
+      for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), false);
+    }
   }
 
   /* Canvas memory budget. A Large town at 64-ish px/cell is a 3200x1800 canvas (23 MB) and the app keeps several of

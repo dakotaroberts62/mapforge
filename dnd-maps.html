@@ -467,7 +467,7 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 (function (g) {
   'use strict';
   const DM = (g.DM = g.DM || {});
-  DM.BUILD = 'v1-25';
+  DM.BUILD = 'v1-26';
   const recent = (DM.recentLog = []);
   const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
   for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }
@@ -2243,16 +2243,19 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
   };
 
   DM.drawGridClassic = (map, gc, cp) => drawGrid(map, gc, cp);
+  // (x, y) -> true if a drawn path covers that square. DM.gridPath = { map, mask: Uint8Array } set by js/draw.js.
+  DM.gridPathCell = (map) => { const gp = DM.gridPath; if (!gp || !gp.mask || gp.w !== map.w || gp.h !== map.h) return () => false; const m = gp.mask, W = map.w; return (x, y) => x >= 0 && y >= 0 && x < W && y < map.h && m[y * W + x] === 1; };
   function drawGrid(map, gc, cp) {
     const W = map.w, H = map.h, under = UNDER(map.type);
     const open = (x, y) => map.tiles[y * W + x] !== T.ROCK;
+    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
     DM.drawGridLines(gc, cp, under, (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-        if (under && !(x > 0 && x < W && open(x - 1, y) && open(x, y))) continue;
+        if (under && !(x > 0 && x < W && ((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y)))) continue;
         p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
       }
       for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-        if (under && !(y > 0 && y < H && open(x, y - 1) && open(x, y))) continue;
+        if (under && !(y > 0 && y < H && ((open(x, y - 1) && open(x, y)) || pc(x, y - 1) || pc(x, y)))) continue;
         p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
       }
     });
@@ -2400,8 +2403,8 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
     for (const o of map.objs) {
       switch (o.t) {
         case 'chest': drawChest(g, cp, o); break;
-        case 'boulder': drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
-        case 'bush': drawBush(g, cp, o); break;
+        case 'boulder': if (!(DM.Trees && DM.Trees.active)) drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
+        case 'bush': if (!(DM.Trees && DM.Trees.active)) drawBush(g, cp, o); break;
         case 'campfire': drawCampfire(g, cp, o); break;
         case 'log': drawLog(g, cp, o); break;
         case 'fountain': drawFountain(g, cp, o); break;
@@ -2416,8 +2419,10 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
     const tr = DM.makeRng(map.seed + '|trees');
     const trees = [];
     for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (at2(x, y) === T.TREE) trees.push([x, y, tr.int(1, 1e9)]);
-    for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), true);
-    for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), false);
+    if (!(DM.Trees && DM.Trees.active)) { // generated trees are drawn with the decor tree art on the decor layer (js/trees.js)
+      for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), true);
+      for (const [x, y, s] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + s), false);
+    }
   }
 
   /* Canvas memory budget. A Large town at 64-ish px/cell is a 3200x1800 canvas (23 MB) and the app keeps several of
@@ -3362,8 +3367,8 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
         case 'pillar': drawPillar(g, cp, o); break;
         case 'stairs': drawStairs(g, cp, o); break;
         case 'stal': drawBoulder(g, cp, o, ['#77695a', '#9a8b78', '#2a2219']); break;
-        case 'boulder': drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
-        case 'bush': drawBush(g, cp, o); break;
+        case 'boulder': if (!(DM.Trees && DM.Trees.active)) drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
+        case 'bush': if (!(DM.Trees && DM.Trees.active)) drawBush(g, cp, o); break;
         case 'campfire': drawCampfire(g, cp, o); break;
         case 'log': drawLog(g, cp, o); break;
         case 'fountain': drawFountain(g, cp, o); break;
@@ -3378,8 +3383,10 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
     if (!under) {
       const kinds = classify(map), tr = DM.makeRng(map.seed + '|trees'), trees = [];
       for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (kinds[y * map.w + x] === 'tree') trees.push([x, y, tr.int(1, 1e9)]);
-      for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), true);
-      for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), false);
+      if (!(DM.Trees && DM.Trees.active)) { // generated trees: decor tree art on the decor layer (js/trees.js)
+        for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), true);
+        for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), false);
+      }
     }
   }
 
@@ -3522,13 +3529,14 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
     const kinds = classify(map);
     const K = (x, y) => kinds[y * W + x];
     const open = (x, y) => x >= 0 && y >= 0 && x < W && y < H && K(x, y) !== 'wall' && K(x, y) !== 'tree';
+    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
     DM.drawGridLines(gc, cp, UNDER(map.type), (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-      if (!(open(x - 1, y) && open(x, y))) continue;
+      if (!((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y))) continue;
       p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
     }
       for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-      if (!(open(x, y - 1) && open(x, y))) continue;
+      if (!((open(x, y - 1) && open(x, y)) || pc(x, y - 1) || pc(x, y))) continue;
       p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
     }
     });
@@ -6114,9 +6122,16 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   /* ------------------------------------------------------------------ public drawing API (same signatures as before) */
   function blit(c, cp, it, shade) {
     const e = sprite(it, cp, shade), cpk = Math.round(cp * 4) / 4, k = cp / cpk;
-    const x = (it.x - e.pad) * cp, y = (it.y - e.pad) * cp;
+    let x = (it.x - e.pad) * cp, y = (it.y - e.pad) * cp, W = e.W * k, H = e.H * k;
+    if (it.sc > 0 && it.sc !== 1 || it.dx || it.dy) { // generated trees (js/trees.js): seeded size + offset variation, scaled about the cell centre
+      const sc = it.sc > 0 ? it.sc : 1, f = D.footprint(it.kind, it.rot);
+      const cx = (it.x + f.w / 2 + (it.dx || 0)) * cp, cy = (it.y + f.h / 2 + (it.dy || 0)) * cp;
+      W *= sc; H *= sc; x = cx - (e.pad + f.w / 2) * cp * sc; y = cy - (e.pad + f.h / 2) * cp * sc;
+      // (sprite centre = pad + footprint/2 from its top-left)
+      c.drawImage(e.c, x, y, W, H); return;
+    }
     if (Math.abs(k - 1) < 1e-6) c.drawImage(e.c, Math.round(x), Math.round(y));
-    else c.drawImage(e.c, x, y, e.W * k, e.H * k);
+    else c.drawImage(e.c, x, y, W, H);
   }
   function drawItem(c, cp, it, opts) {
     if (!KINDS[it.kind]) return;
@@ -6177,12 +6192,14 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (U.light === undefined) U.light = (DM.DecorArt && U.api && U.api.map && DM.DecorArt.lightSampler(U.api.map, document.getElementById('cMain'))) || null;
     return U.light;
   }
+  // generated trees / bushes / boulders (js/trees.js) share this layer, drawn with the same decor art as drawn props
+  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(items) : items);
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
-    D.draw(x, info.cp, U.items, { light: lightNow() });
+    D.draw(x, info.cp, withGenerated(U.items), { light: lightNow() });
     const it = U.editing && selItem();
     if (it) {
       const f = D.footprint(it.kind, it.rot), cp = info.cp, pad = cp * 0.06;
@@ -6358,7 +6375,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     keepRecord() { return U.edited; },
     onBuildState(st) { st.decor = D.encode(U.items); },
     onRemoteState(m) { U.items = D.decode(m.decor); redraw(); },
-    onExport(ctx, info) { D.draw(ctx, info.cp, U.items, { light: lightNow() }); },
+    onExport(ctx, info) { D.draw(ctx, info.cp, withGenerated(U.items), { light: lightNow() }); },
     onPointerDown(p) {
       if (!U.editing || U.tool === 'erase') return false;
       const it = selItem(); if (!it) return false;
@@ -6400,6 +6417,90 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   });
   // small surface for tests / future modules
   DM.DecorUI = { state: U, commit, startEdit, stopEdit, autoScatter, redraw, rotateSel, removeSel, placeAt, setTool: (t) => { U.tool = t; updateUI(); } };
+})(window);
+
+</script>
+<script>
+/* MapForge – generated trees, bushes and boulders drawn with the Draw tool's art (decor-art.js), so the trees the map
+ * generator makes look the same as the ones you paint with ✏️ Draw.
+ *
+ *   - The renderers (render.js classic, render-painted.js) skip their own baked-in tree canopies / bush / boulder objects
+ *     while DM.Trees.active; the ground under tree squares is plain grass in both, so nothing else changes.
+ *   - Each TREE square gets one decor 'tree' (seeded variant / rotation / slight size + offset jitter from the map seed),
+ *     each map 'bush' / 'boulder' object one decor 'bush' / 'rock'. They are drawn on the decor layer (#cDecor), under the
+ *     night overlay, so they share the drawn props' night shading, and the canopy animation still finds them (tiles unchanged).
+ *   - The Draw tool's eraser can remove generated trees/bushes/boulders: the squares are kept per map (rec.cut / state.cut),
+ *     saved with the map, synced to the player/TV view and included in undo. The squares themselves stay TREE tiles
+ *     (blocked, same stats), so the map layout and seed behaviour are untouched. */
+(function (g) {
+  'use strict';
+  const DM = g.DM, T = DM.T;
+  const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const seedOf = (map) => { let h = 11; const s = String((map && map.seed) || '') + '|' + (map && map.type); for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h | 0; };
+  const G = { api: null, map: null, cut: new Set(), all: [], list: [], sig: '' };
+  DM.Trees = {
+    active: true,
+    state: G,
+    key: (x, y) => y * 4096 + x,
+    // generated items still standing (after erasures)
+    items() { return G.list; },
+    isCut(x, y) { return G.cut.has(y * 4096 + x); },
+    rebuild,
+    encode: () => [...G.cut].sort((a, b) => a - b),
+    decode(arr, map) { const s = new Set(); if (Array.isArray(arr)) for (const k of arr) if (Number.isInteger(k) && k >= 0 && (!map || ((k / 4096) | 0) < map.h && (k % 4096) < map.w)) s.add(k); return s; },
+    // generated item centred on cell x,y (tree tile or bush/boulder object), or null
+    at(x, y) { return G.list.find((it) => it.x === x && it.y === y) || null; },
+    cutItems(items) { let n = 0; for (const it of items) { const k = it.y * 4096 + it.x; if (!G.cut.has(k)) { G.cut.add(k); n++; } } if (n) rebuild(); return n; },
+    restore(keys) { let n = 0; for (const k of keys) if (G.cut.delete(k)) n++; if (n) rebuild(); return n; },
+    cutKeys: () => [...G.cut],
+    setCut(set) { G.cut = set; rebuild(); },
+  };
+
+  function buildAll(map) {
+    const salt = seedOf(map), out = [], w = map.w;
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < w; x++) {
+      if (map.tiles[y * w + x] !== T.TREE) continue;
+      const r1 = hash(x, y, salt), r2 = hash(x + 101, y - 57, salt + 3), r3 = hash(x - 13, y + 29, salt + 7), r4 = hash(x + 7, y + 3, salt + 9);
+      // edge trees (next to open ground) a touch smaller, inner woods full size: keeps the canopy clusters readable
+      let edge = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= map.h || map.tiles[yy * w + xx] !== T.TREE) { edge = true; break; } }
+      out.push({ id: 'g' + (y * w + x), kind: 'tree', x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
+        sc: (edge ? 0.9 : 0.97) + r4 * 0.14, dx: (hash(x, y, salt + 21) - 0.5) * 0.16, dy: (hash(x, y, salt + 22) - 0.5) * 0.16 });
+    }
+    for (const o of map.objs || []) {
+      if (o.t !== 'bush' && o.t !== 'boulder') continue;
+      const x = o.x, y = o.y; if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+      const sd = (o.seed | 0) || 1;
+      out.push({ id: 'go' + x + '_' + y, kind: o.t === 'bush' ? 'bush' : 'rock', x, y, rot: Math.floor(hash(sd, x, salt) * 4), s: Math.floor(hash(sd, y, salt + 1) * 6), gen: 1,
+        sc: o.t === 'boulder' ? 0.95 + Math.min(1.6, o.s || 1) * 0.2 : 0.95 + hash(sd, 3, salt) * 0.15, dx: 0, dy: 0 });
+    }
+    return out;
+  }
+  function rebuild() {
+    const map = G.map; if (!map) { G.all = []; G.list = []; return; }
+    if (G.allMap !== map) { G.all = buildAll(map); G.allMap = map; }
+    G.list = G.cut.size ? G.all.filter((it) => !G.cut.has(it.y * 4096 + it.x)) : G.all;
+  }
+  function refresh() { rebuild(); if (DM.DecorUI) DM.DecorUI.redraw(); }
+
+  DM.ext = DM.ext || [];
+  DM.ext.push({
+    name: 'trees',
+    init(api) { G.api = api; },
+    onMapLoad({ map, rec }) {
+      G.map = map; G.allMap = null;
+      G.cut = rec && rec.cut ? DM.Trees.decode(rec.cut, map) : new Set(); G.sig = '';
+      refresh();
+    },
+    onRecover() { if (DM.DecorUI) DM.DecorUI.redraw(); },
+    onSaveRecord(rec) { if (G.cut.size) rec.cut = DM.Trees.encode(); },
+    keepRecord() { return G.cut.size > 0; },
+    onBuildState(st) { st.cut = DM.Trees.encode(); },
+    onRemoteState(m) {
+      const sig = JSON.stringify(m.cut || []); if (sig === G.sig) return; G.sig = sig;
+      G.cut = DM.Trees.decode(m.cut, G.map); refresh();
+    },
+  });
 })(window);
 
 </script>
@@ -6496,21 +6597,53 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   }
   function drawPaths() {
     const api = B.api, c = B.canvas, info = api && api.info, map = api && api.map; if (!c || !info || !map) return;
-    if (!B.paths.length) { if (c.width) c.width = c.height = 0; c.style.display = 'none'; return; }
+    if (!B.paths.length) { if (c.width) c.width = c.height = 0; c.style.display = 'none'; syncGrid(); return; }
     c.style.display = 'block';
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
     const t0 = performance.now(); paintPaths(x, B.paths, map, info.cp); B.lastMs = performance.now() - t0;
+    syncGrid();
   }
-  function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawPaths(); if (DM.DecorUI) DM.DecorUI.redraw(); }); }
+  /* Grid over drawn paths: squares the path actually covers (disc overlaps the square) get grid lines, even on rock/void/trees.
+     Re-strokes only the grid layer, and only when the covered set changed. */
+  function pathMask(map) {
+    const W = map.w, H = map.h, m = new Uint8Array(W * H), salt = seedOf(map), under = map.type === 'dungeon' || map.type === 'cave';
+    const edgeW = under ? 0.05 : 0.075, jit = under ? 0.035 : 0.12;
+    for (const s of B.paths) {
+      const r = SIZES[s.w].pw / 2, p = s.p;
+      for (let i = 0; i < p.length; i++) {
+        const a = i ? p[i - 1] : p[0], b = p[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = i ? Math.max(1, Math.ceil(d / 0.16)) : 1;
+        for (let k = 1; k <= n; k++) {
+          const t = i ? k / n : 1, px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+          const rr = r * (1 + (hash(Math.round(px * 7), Math.round(py * 7), salt) - 0.5) * 2 * jit) + edgeW;
+          for (let cy = Math.max(0, Math.floor(py - rr)); cy <= Math.min(H - 1, Math.floor(py + rr)); cy++) for (let cx = Math.max(0, Math.floor(px - rr)); cx <= Math.min(W - 1, Math.floor(px + rr)); cx++) {
+            const qx = Math.max(cx, Math.min(px, cx + 1)), qy = Math.max(cy, Math.min(py, cy + 1));
+            if ((qx - px) * (qx - px) + (qy - py) * (qy - py) <= rr * rr) m[cy * W + cx] = 1;
+          }
+        }
+      }
+    }
+    return m;
+  }
+  let gridSig = '';
+  function syncGrid() {
+    const api = B.api, map = api && api.map, info = api && api.info; if (!map || !info) return;
+    const m = B.paths.length ? pathMask(map) : null;
+    let sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + ':'; if (m) { for (let i = 0; i < m.length; i++) if (m[i]) sig += i + ','; } else sig += '-';
+    DM.gridPath = m ? { w: map.w, h: map.h, mask: m } : null;
+    B.gridCells = m ? m.reduce((n, v) => n + v, 0) : 0;
+    if (sig === gridSig) return; gridSig = sig;
+    try { if (DM.redrawGridOnly) DM.redrawGridOnly(map, document.getElementById('cGrid'), info.cp); } catch (e) { console.warn(e); }
+  }
+  function schedule() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawPaths(); syncGrid(); if (DM.DecorUI) DM.DecorUI.redraw(); }); }
 
   /* ------------------------------------------------------------------ painting */
   const cellsOf = (list) => { const s = new Set(); for (const it of list) if (D.layerOf(it.kind) === 'obj') for (const [x, y] of D.cells(it)) s.add(y * 1e4 + x); return s; };
   function beginStroke() {
     const U = DM.DecorUI.state, map = B.api.map, items = U.items;
     let n = 0; for (const it of items) { const m = /^d(\d+)$/.exec(it.id || ''); if (m) n = Math.max(n, +m[1]); }
-    B.st = { brush: B.brush, size: B.size, added: [], removed: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
+    B.st = { brush: B.brush, size: B.size, added: [], removed: [], genCut: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
     return B.st;
   }
   function tryPlace(st, x, y, force) {
@@ -6544,6 +6677,12 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       if (cur.length) out.push({ w: s.w, p: cur });
     }
     if (touched) { B.paths = out; st.changed = true; }
+    // generated trees / bushes / boulders (js/trees.js) can be erased too; remember which so undo can restore them
+    const GT = DM.Trees;
+    if (GT && GT.active) {
+      const hit = GT.items().filter((it) => Math.hypot(it.x + 0.5 - cx, it.y + 0.5 - cy) <= R + (it.kind === 'tree' ? 0.2 : 0));
+      if (hit.length) { for (const it of hit) st.genCut.push(it.y * 4096 + it.x); GT.cutItems(hit); st.changed = true; }
+    }
   }
   function applyAt(st, cx, cy) {
     if (st.brush === 'erase') return eraseDisc(st, cx, cy);
@@ -6576,7 +6715,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (!st) return;
     B.st = null;
     if (!st.changed) { if (st.brush !== 'erase' && st.blocked) B.api.toast('Props go on open floor - not on walls, rock, water or doors'); return; }
-    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore });
+    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, genCut: st.genCut, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore });
     if (B.undo.length > MAX_UNDO) B.undo.shift();
     finishChange();
   }
@@ -6590,17 +6729,20 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     const U = DM.DecorUI.state, ids = new Set(e.added);
     U.items = U.items.filter((i) => !ids.has(i.id)); for (const it of e.removed) U.items.push(it);
     if (e.pathsBefore) B.paths = e.pathsBefore;
+    if (e.genCut && e.genCut.length && DM.Trees) DM.Trees.restore(e.genCut);
+    if (e.genBack && DM.Trees) DM.Trees.cutItems(e.genBack.map((k) => ({ x: k % 4096, y: (k / 4096) | 0 })));
     finishChange();
   }
   function clearDrawings() {
     const b = $('drClear'), U = DM.DecorUI.state;
     if (Date.now() - B.clearArm > 3000) { B.clearArm = Date.now(); b.textContent = 'Tap again'; setTimeout(() => { if (b) { b.textContent = '🗑'; } }, 3000); return; }
     B.clearArm = 0; b.textContent = '🗑';
-    const drawn = U.items.filter((i) => i.dr);
-    if (!drawn.length && !B.paths.length) { B.api.toast('Nothing drawn on this map'); return; }
-    B.undo.push({ added: [], removed: drawn, pathsBefore: B.paths.slice() }); if (B.undo.length > MAX_UNDO) B.undo.shift();
+    const drawn = U.items.filter((i) => i.dr), GT = DM.Trees && DM.Trees.active ? DM.Trees : null, cutBefore = GT ? GT.cutKeys() : [];
+    if (!drawn.length && !B.paths.length && !cutBefore.length) { B.api.toast('Nothing drawn on this map'); return; }
+    B.undo.push({ added: [], removed: drawn, genBack: cutBefore, pathsBefore: B.paths.slice() });
+    if (GT && cutBefore.length) GT.setCut(new Set()); if (B.undo.length > MAX_UNDO) B.undo.shift();
     U.items = U.items.filter((i) => !i.dr); B.paths = [];
-    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'} and all paths (Undo brings them back)`);
+    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
     finishChange();
   }
 
@@ -6698,7 +6840,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       B.paths = rec && rec.paths ? decodePaths(rec.paths, map) : []; B.undo = []; B.sig = '';
       drawPaths(); if (B.api.ROLE === 'dm') { if (B.iconType !== map.type) buildBrushes(); updateUI(); }
     },
-    onRecover() { drawPaths(); },
+    onRecover() { gridSig = ''; drawPaths(); },
     onSaveRecord(rec) { if (B.paths.length) rec.paths = encodePaths(); },
     keepRecord() { return B.paths.length > 0; },
     onBuildState(st) { st.paths = encodePaths(); },
@@ -8022,7 +8164,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     let floorN = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const t = map.tiles[y * w + x];
-      if (t === T.TREE) S.trees.push({ x: x + 0.5, y: y + 0.5, ph: ph() });
+      if (t === T.TREE && !(DM.Trees && DM.Trees.isCut(x, y))) S.trees.push({ x: x + 0.5, y: y + 0.5, ph: ph() }); // erased generated trees (js/trees.js) don't sway
       else if (t === T.FLOOR) floorN++;
     }
     for (const d of items()) if (d.kind === 'tree') S.trees.push({ x: d.x + 0.5, y: d.y + 0.5, ph: ph() });
@@ -8049,7 +8191,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   }
     function sources() {
     const map = A.api && A.api.map; if (!map) return null;
-    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig();
+    const sig = map.seed + '|' + map.type + '|' + map.w + 'x' + map.h + '|' + (map.shops ? map.shops.length : 0) + '|' + decorSig() + '|' + (DM.Trees ? DM.Trees.cutKeys().length : 0);
     if (!A.src || sig !== A.sig) { A.sig = sig; A.src = collect(map); }
     return A.src;
   }

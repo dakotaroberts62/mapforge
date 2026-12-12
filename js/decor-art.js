@@ -744,9 +744,16 @@
   /* ------------------------------------------------------------------ public drawing API (same signatures as before) */
   function blit(c, cp, it, shade) {
     const e = sprite(it, cp, shade), cpk = Math.round(cp * 4) / 4, k = cp / cpk;
-    const x = (it.x - e.pad) * cp, y = (it.y - e.pad) * cp;
+    let x = (it.x - e.pad) * cp, y = (it.y - e.pad) * cp, W = e.W * k, H = e.H * k;
+    if (it.sc > 0 && it.sc !== 1 || it.dx || it.dy) { // generated trees (js/trees.js): seeded size + offset variation, scaled about the cell centre
+      const sc = it.sc > 0 ? it.sc : 1, f = D.footprint(it.kind, it.rot);
+      const cx = (it.x + f.w / 2 + (it.dx || 0)) * cp, cy = (it.y + f.h / 2 + (it.dy || 0)) * cp;
+      W *= sc; H *= sc; x = cx - (e.pad + f.w / 2) * cp * sc; y = cy - (e.pad + f.h / 2) * cp * sc;
+      // (sprite centre = pad + footprint/2 from its top-left)
+      c.drawImage(e.c, x, y, W, H); return;
+    }
     if (Math.abs(k - 1) < 1e-6) c.drawImage(e.c, Math.round(x), Math.round(y));
-    else c.drawImage(e.c, x, y, e.W * k, e.H * k);
+    else c.drawImage(e.c, x, y, W, H);
   }
   function drawItem(c, cp, it, opts) {
     if (!KINDS[it.kind]) return;

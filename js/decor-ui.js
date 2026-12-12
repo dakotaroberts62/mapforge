@@ -24,12 +24,14 @@
     if (U.light === undefined) U.light = (DM.DecorArt && U.api && U.api.map && DM.DecorArt.lightSampler(U.api.map, document.getElementById('cMain'))) || null;
     return U.light;
   }
+  // generated trees / bushes / boulders (js/trees.js) share this layer, drawn with the same decor art as drawn props
+  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(items) : items);
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
-    D.draw(x, info.cp, U.items, { light: lightNow() });
+    D.draw(x, info.cp, withGenerated(U.items), { light: lightNow() });
     const it = U.editing && selItem();
     if (it) {
       const f = D.footprint(it.kind, it.rot), cp = info.cp, pad = cp * 0.06;
@@ -205,7 +207,7 @@
     keepRecord() { return U.edited; },
     onBuildState(st) { st.decor = D.encode(U.items); },
     onRemoteState(m) { U.items = D.decode(m.decor); redraw(); },
-    onExport(ctx, info) { D.draw(ctx, info.cp, U.items, { light: lightNow() }); },
+    onExport(ctx, info) { D.draw(ctx, info.cp, withGenerated(U.items), { light: lightNow() }); },
     onPointerDown(p) {
       if (!U.editing || U.tool === 'erase') return false;
       const it = selItem(); if (!it) return false;

@@ -899,8 +899,8 @@
         case 'pillar': drawPillar(g, cp, o); break;
         case 'stairs': drawStairs(g, cp, o); break;
         case 'stal': drawBoulder(g, cp, o, ['#77695a', '#9a8b78', '#2a2219']); break;
-        case 'boulder': drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
-        case 'bush': drawBush(g, cp, o); break;
+        case 'boulder': if (!(DM.Trees && DM.Trees.active)) drawBoulder(g, cp, o, ['#8d8d86', '#b0b0a8', '#2f2f2c']); break;
+        case 'bush': if (!(DM.Trees && DM.Trees.active)) drawBush(g, cp, o); break;
         case 'campfire': drawCampfire(g, cp, o); break;
         case 'log': drawLog(g, cp, o); break;
         case 'fountain': drawFountain(g, cp, o); break;
@@ -915,8 +915,10 @@
     if (!under) {
       const kinds = classify(map), tr = DM.makeRng(map.seed + '|trees'), trees = [];
       for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (kinds[y * map.w + x] === 'tree') trees.push([x, y, tr.int(1, 1e9)]);
-      for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), true);
-      for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), false);
+      if (!(DM.Trees && DM.Trees.active)) { // generated trees: decor tree art on the decor layer (js/trees.js)
+        for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), true);
+        for (const [x, y, sd] of trees) drawTree(g, cp, x, y, DM.makeRng('t' + sd), false);
+      }
     }
   }
 
@@ -1059,13 +1061,14 @@
     const kinds = classify(map);
     const K = (x, y) => kinds[y * W + x];
     const open = (x, y) => x >= 0 && y >= 0 && x < W && y < H && K(x, y) !== 'wall' && K(x, y) !== 'tree';
+    const pc = DM.gridPathCell(map); // squares covered by drawn paths get grid lines too (js/draw.js)
     DM.drawGridLines(gc, cp, UNDER(map.type), (p) => {
       for (let y = 0; y < H; y++) for (let x = 0; x <= W; x++) {
-      if (!(open(x - 1, y) && open(x, y))) continue;
+      if (!((open(x - 1, y) && open(x, y)) || pc(x - 1, y) || pc(x, y))) continue;
       p.moveTo(x * cp, y * cp); p.lineTo(x * cp, (y + 1) * cp);
     }
       for (let y = 0; y <= H; y++) for (let x = 0; x < W; x++) {
-      if (!(open(x, y - 1) && open(x, y))) continue;
+      if (!((open(x, y - 1) && open(x, y)) || pc(x, y - 1) || pc(x, y))) continue;
       p.moveTo(x * cp, y * cp); p.lineTo((x + 1) * cp, y * cp);
     }
     });
