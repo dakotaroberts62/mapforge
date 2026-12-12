@@ -1,10 +1,10 @@
 /* MapForge – decorations (decor-ui.js) */
 #cDecor{pointer-events:none}
 /* edit mode: tokens step back so props can be placed under them */
-body.decor-edit .tok{pointer-events:none;opacity:.45}
-body.decor-edit #tokBar{display:none}
-#decorTray{position:absolute;left:6px;right:6px;bottom:6px;z-index:26;background:rgba(20,14,8,.96);border:1px solid var(--accent);border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 24px rgba(0,0,0,.55)}
-#decorTray[hidden],body.pv #decorTray,body.tv #decorTray,body.role-player #decorTray{display:none!important}
+body.decor-edit .tok,body.draw-edit .tok{pointer-events:none;opacity:.45}
+body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
+#decorTray,#drawTray{position:absolute;left:6px;right:6px;bottom:6px;z-index:26;background:rgba(20,14,8,.96);border:1px solid var(--accent);border-radius:14px;padding:6px;display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 24px rgba(0,0,0,.55)}
+#decorTray[hidden],body.pv #decorTray,body.tv #decorTray,body.role-player #decorTray,#drawTray[hidden],body.pv #drawTray,body.tv #drawTray,body.role-player #drawTray{display:none!important}
 .dt-head{display:flex;gap:6px;align-items:center}
 .dt-hint{flex:1;min-width:0;font-size:13px;color:var(--text);padding-left:4px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .dt-head button{min-width:48px;min-height:44px;padding:0 10px;font-size:18px}
@@ -21,10 +21,21 @@ body.decor-edit #tokBar{display:none}
 .dt-sep{flex:none;writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);padding:0 1px;text-align:center;border-left:1px solid var(--line)}
 /* landscape phones: one compact row (tools block on the left, strip fills the rest) */
 @media (orientation:landscape) and (max-height:520px){
-  #decorTray{flex-direction:row;align-items:center;left:4px;right:4px;bottom:4px;padding:4px}
+  #decorTray,#drawTray{flex-direction:row;align-items:center;left:4px;right:4px;bottom:4px;padding:4px}
   .dt-hint{display:none}
   .dt-head{display:grid;grid-template-columns:44px 44px;grid-auto-rows:44px;gap:4px;flex:none}
   .dt-head button{min-width:44px;min-height:44px;padding:0}
   .dt-head #dtDone{grid-column:1/3}
   .dt-strip{flex:1;align-items:center}
 }
+
+/* Draw tool (js/draw.js): brushes strip + size buttons; trays share the decor tray look */
+#cPath{pointer-events:none}
+#drawTray .dt-strip{touch-action:pan-x}
+.dr-sizes{flex:none;display:flex;gap:3px;align-items:stretch}
+.dr-sizes button{min-width:36px;min-height:44px;padding:0 6px;font-size:15px;border-radius:10px}
+#drawTray .dt-item{width:54px}
+.dr-sizes button[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);color:var(--accent2);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent2)}
+.dr-row{display:flex;gap:6px;align-items:center}
+.dr-row .dt-strip{flex:1;min-width:0}
+@media (orientation:landscape) and (max-height:520px){ #drawTray .dr-row{flex:1;min-width:0} }

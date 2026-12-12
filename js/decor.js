@@ -176,7 +176,7 @@
   }
 
   /* ------------------------------------------------------------------ save / load */
-  function encode(items) { return { v: VERSION, items: (items || []).map((i) => [i.kind, i.x, i.y, i.rot, i.s | 0]) }; }
+  function encode(items) { return { v: VERSION, items: (items || []).map((i) => (i.dr ? [i.kind, i.x, i.y, i.rot, i.s | 0, 1] : [i.kind, i.x, i.y, i.rot, i.s | 0])) }; }
   function decode(data) {
     if (!data) return [];
     const list = Array.isArray(data) ? data : Array.isArray(data.items) ? data.items : [];
@@ -184,7 +184,9 @@
     for (const r of list) {
       const a = Array.isArray(r) ? r : r && [r.kind, r.x, r.y, r.rot, r.s];
       if (!a || !KINDS[a[0]] || !Number.isFinite(+a[1]) || !Number.isFinite(+a[2])) continue;
-      out.push({ id: 'd' + (out.length + 1), kind: a[0], x: Math.round(+a[1]), y: Math.round(+a[2]), rot: clampRot(+a[3] || 0), s: Math.abs(+a[4] | 0) % 1000 });
+      const it = { id: 'd' + (out.length + 1), kind: a[0], x: Math.round(+a[1]), y: Math.round(+a[2]), rot: clampRot(+a[3] || 0), s: Math.abs(+a[4] | 0) % 1000 };
+      if (a[5] === 1) it.dr = 1; // drawn with the Draw tool (js/draw.js): lets "Clear drawings" remove only those
+      out.push(it);
     }
     return out;
   }

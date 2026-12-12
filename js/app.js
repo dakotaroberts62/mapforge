@@ -466,6 +466,8 @@
     }
     const tokEl = e.target.closest && e.target.closest('.tok');
     const tok = tokEl && tokenById(tokEl.dataset.id);
+    // a second finger while an extension (Draw tool) owns the first one: hand both fingers to pinch/pan instead
+    for (const q of ptrs.values()) if (q !== p && q.type === 'ext') { try { if (q.ext.onPointerCancel) q.ext.onPointerCancel(q); } catch (x) { console.error(x); } q.type = 'pan'; q.moved = true; q.lx = q.x; q.ly = q.y; }
     const claim = !pv() && ptrs.size === 1 ? extAny('onPointerDown', p, e) : null;
     if (claim) { p.type = 'ext'; p.ext = claim; }
     else if (tok && !(pv() && tok.hidden)) {
@@ -648,6 +650,7 @@
     if (!info) return;
     const c = document.createElement('canvas'); c.width = info.W; c.height = info.H;
     const x = c.getContext('2d'); x.drawImage(cMain, 0, 0);
+    ext('onExportBase', x, info); // drawn paths sit between the floor and the grid
     if (S.grid) x.drawImage(cGrid, 0, 0);
     ext('onExport', x, info);
     for (const t of S.tokens) {

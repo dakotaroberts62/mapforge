@@ -246,5 +246,5 @@
     },
   });
   // small surface for tests / future modules
-  DM.DecorUI = { state: U, startEdit, stopEdit, autoScatter, redraw, rotateSel, removeSel, placeAt, setTool: (t) => { U.tool = t; updateUI(); } };
+  DM.DecorUI = { state: U, commit, startEdit, stopEdit, autoScatter, redraw, rotateSel, removeSel, placeAt, setTool: (t) => { U.tool = t; updateUI(); } };
 })(window);
