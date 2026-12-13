@@ -1,5 +1,5 @@
 // Drawn rooms tests: node tools/test-rooms.mjs  (http://localhost:8765 by default; URL env overrides)
-// Room / Corridor / Floor / Door / Remove sub-modes of the Draw tool's Room brush: carving real tiles on dungeon, cave, forest, town
+// Room / Corridor / Floor / Door / Erase / Erase box / Restore sub-modes of the Draw tool's Room brush: carving real tiles on dungeon, cave, forest, town
 // (painted + classic), preview, undo/redo, Clear drawings, saved maps + reload, player/TV sync + fog, PNG, night, decor/tokens, phone perf.
 import { chromium } from 'playwright-core';
 import fs from 'fs';
@@ -34,7 +34,7 @@ const ui = await p.evaluate(() => ({ brushes: [...document.querySelectorAll('#dr
 check('Room brush sits in the draw tray (with redo); sub-modes hidden until Room is picked', ui.brushes === 'tree,rock,path,room,erase' && ui.modesHidden && ui.redo, JSON.stringify(ui));
 await p.click('#drStrip [data-brush="room"]'); await p.waitForTimeout(150);
 const ui2 = await p.evaluate(() => ({ modes: [...document.querySelectorAll('#drRoomModes [data-rm]')].filter((b) => !b.hidden).map((b) => b.textContent).join(), hidden: document.getElementById('drRoomModes').hidden, hint: document.getElementById('drHint').textContent }));
-check('Room shows Room / Corridor / Floor / Door / Remove', !ui2.hidden && ui2.modes === 'Room,Corridor,Floor,Door,Remove', JSON.stringify(ui2));
+check('Room shows Room / Corridor / Floor / Door / Erase / Erase box / Restore', !ui2.hidden && ui2.modes === 'Room,Corridor,Floor,Door,Erase,Erase box,Restore', JSON.stringify(ui2));
 const tray = await p.evaluate(() => { const r = document.getElementById('drawTray').getBoundingClientRect(); return { r: r.right, w: innerWidth, b: r.bottom, h: innerHeight }; });
 check('tray still fits the phone screen', tray.r <= tray.w && tray.b <= tray.h, JSON.stringify(tray));
 
@@ -84,7 +84,7 @@ await mode('floor', 0); const fr = await findRock(3, 1);
 await drag([fr[0] + 0.5, fr[1] + 0.5], [fr[0] + 2.5, fr[1] + 0.5]);
 check('Floor: freeform squares are carved', (await tileAt(fr[0], fr[1])) === 1 && (await tileAt(fr[0] + 2, fr[1])) === 1);
 await mode('remove', 1); await drag([fr[0] - 0.5, fr[1] + 0.5], [fr[0] + 3.5, fr[1] + 0.5]);
-check('Remove: carved squares go back to the generated map (rock again)', (await tileAt(fr[0], fr[1])) === 0 && (await tileAt(fr[0] + 2, fr[1])) === 0);
+check('Restore: carved squares go back to the generated map (rock again)', (await tileAt(fr[0], fr[1])) === 0 && (await tileAt(fr[0] + 2, fr[1])) === 0);
 const sigNow = await tsig(), nEd = JSON.parse(await edits()).length;
 await p.click('#drUndo'); await idle();
 check('Undo reverts one stroke (the Remove)', (await tileAt(fr[0], fr[1])) === 1 && JSON.parse(await edits()).length === nEd - 1);
@@ -163,6 +163,87 @@ const dense = await p.evaluate(() => { const m = __mf.map; let best = null, bn =
 await mode('room'); await drag([dense[0] + 0.5, dense[1] + 0.5], [dense[0] + 5.5, dense[1] + 3.5]);
 check('forest clearing removes the trees inside it (map tiles and the drawn tree art)', (await count('t===3')) < tr0 && (await p.evaluate(() => DM.Trees.items().filter((i) => i.kind === 'tree').length)) < gen0, `${tr0} -> ${await count('t===3')}`);
 await p.click('#drDone');
+
+const brush2 = async (name, size) => { await p.click(`#drStrip [data-brush="${name}"]`); if (size !== undefined) await p.click(`#drSizes [data-size="${size}"]`); };
+
+// ---------------------------------------------------------------- v1-29: erase the generated map (rooms, corridors, trails, lanes, yards)
+const gridOn2 = (cells) => p.evaluate((cells) => { const c = document.getElementById('cGrid'), cp = __mf.info.cp, g = c.getContext('2d', { willReadFrequently: true }); let hit = 0, n = 0;
+  for (const [x, y] of cells) for (let k = 0.3; k <= 0.7; k += 0.2) { const px = Math.round((x + k) * cp), py = Math.round(y * cp); let best = 0; for (let d = -2; d <= 2; d++) best = Math.max(best, g.getImageData(px, py + d, 1, 1).data[3]); n++; if (best > 40) hit++; } return +(hit / n).toFixed(2); }, cells);
+const bigRoom = () => p.evaluate(() => { const r = __mf.map.rooms.filter((r) => r.w >= 4 && r.h >= 3).sort((a, b) => b.w * b.h - a.w * a.h)[0]; return r ? [r.x, r.y, r.w, r.h] : null; });
+const cellsOfRect = (x, y, w, h) => { const o = []; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) o.push([x + i, y + j]); return o; };
+{
+  await load('dungeon', 'ERASE1'); await openDraw();
+  const [rx, ry, rw, rh] = await bigRoom(), rc = cellsOfRect(rx, ry, rw, rh);
+  const sigG = await tsig(), nDoor0 = await p.evaluate(() => __mf.map.doors.length), nObj0 = await p.evaluate(() => __mf.map.objs.length), nDec0 = await p.evaluate(() => DM.decorItems().length);
+  const lumBefore = lum(await px('cMain', rx + rw / 2, ry + rh / 2)), gridBefore = await gridOn2(rc);
+  const cx = rx + (rw >> 1), cy = ry + (rh >> 1);
+  await p.evaluate(([x, y]) => { __mf.addToken({ kind: 'pc', name: 'Aria', color: '#3a7bd5', size: 'medium', x, y }); __mf.commit(); }, [cx, cy]);
+  await mode('ebox'); await drag([rx + 0.5, ry + 0.5], [rx + rw - 0.5, ry + rh - 0.5], false, true);
+  const q = await p.evaluate(() => DM.Rooms.dirty);
+  check('Erase box: the generated room is gone at once (quick paint) and a full repaint is pending', q === true && (await rc.reduce(async (a, [x, y]) => (await a) && (await tileAt(x, y)) === 0, Promise.resolve(true))));
+  await idle();
+  check('erased generated room becomes solid rock and blocks movement', (await p.evaluate((rc) => rc.every(([x, y]) => !DM.walkable(__mf.map, x, y)), rc)) && (await edits()).startsWith('[["w"'));
+  check('painted map: the erased room is dark rock again (walls re-formed)', lum(await px('cMain', rx + rw / 2, ry + rh / 2)) < lumBefore - 4, `${lumBefore} -> ${lum(await px('cMain', rx + rw / 2, ry + rh / 2))}`);
+  check('doors on the removed edges are gone, props inside are gone', (await p.evaluate(() => __mf.map.doors.length)) < nDoor0 && (await p.evaluate(() => __mf.map.doors.every((d) => DM.walkable(__mf.map, d.x, d.y) && DM.walkable(__mf.map, d.x + d.dx, d.y + d.dy)))) && (await p.evaluate(() => DM.decorItems().length)) < nDec0, `doors ${nDoor0} -> ${await p.evaluate(() => __mf.map.doors.length)}, props ${nDec0} -> ${await p.evaluate(() => DM.decorItems().length)}`);
+  check('grid lines are gone from the erased squares and still on the rest of the map', (await gridOn2(rc)) < 0.1 && gridBefore > 0.5 && (await gridOn2(await p.evaluate(([RX, RY, RW, RH]) => { const m = __mf.map, o = []; for (let i = 0; i < m.tiles.length && o.length < 40; i++) if (m.tiles[i] === 1 && m.tiles[i - m.w] === 1 && !((i % m.w) >= RX && (i % m.w) < RX + RW && ((i / m.w) | 0) >= RY && ((i / m.w) | 0) < RY + RH)) o.push([i % m.w, (i / m.w) | 0]); return o; }, [rx, ry, rw, rh]))) > 0.5, `${gridBefore} -> ${await gridOn2(rc)}`);
+  check('a token that stood on the erased room was moved to open floor (not stuck in rock)', await p.evaluate(() => { const t = __mf.S.tokens[0]; return !!t && DM.walkable(__mf.map, Math.floor(t.x), Math.floor(t.y)); }));
+  // player/TV + saved map + reload + PNG
+  const eNow = await edits(), sNow = await tsig();
+  const tv = await ctx.newPage(); hook(tv, 'tve'); await tv.goto(HTTP + '?view=player'); await tv.waitForTimeout(2500);
+  check('player/TV view has the same erased tiles', (await tsig(tv)) === sNow);
+  await p.click('#drDone'); await p.waitForTimeout(300);
+  const dl = p.waitForEvent('download', { timeout: 30000 }); await p.click('#btnSave'); const d = await dl;
+  const pr = await p.evaluate(async ([b64, x, y, w, h]) => { const im = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const cp = im.width / __mf.map.w; return [...g.getImageData(Math.floor((x + w / 2) * cp), Math.floor((y + h / 2) * cp), 1, 1).data]; }, [fs.readFileSync(await d.path()).toString('base64'), rx, ry, rw, rh]);
+  check('Save PNG shows the room erased', lum(pr) < lumBefore - 4, `png ${pr}`);
+  await load('cave', 'ERASEOTHER');
+  await p.selectOption('#saved', { index: await p.evaluate(() => [...document.getElementById('saved').options].findIndex((o) => o.value.includes('ERASE1'))) }); await ready(p); await p.waitForTimeout(900);
+  check('Saved maps dropdown restores the erased map (edit list, not tiles)', (await edits()) === eNow && (await tsig()) === sNow);
+  await p.reload(); await ready(p); await p.waitForTimeout(900);
+  check('erasures survive a reload', (await edits()) === eNow && (await tsig()) === sNow && lum(await px('cMain', rx + rw / 2, ry + rh / 2)) < lumBefore - 4);
+  await openDraw(); await p.click('#drClear'); await p.click('#drClear'); await idle(); // undo history is per session: start the undo/redo checks from the generated map
+  // undo / redo on a fresh erase
+  await mode('ebox'); await drag([rx + 0.5, ry + 0.5], [rx + rw - 0.5, ry + rh - 0.5]);
+  const sErased = await tsig(); await p.click('#drUndo'); await idle();
+  check('Undo puts the generated room back exactly (tiles, doors, props, grid)', (await tsig()) === sigG && (await p.evaluate(() => __mf.map.objs.length)) === nObj0 && (await p.evaluate(() => DM.decorItems().length)) === nDec0 && (await gridOn2(rc)) === gridBefore);
+  await p.click('#drRedo'); await idle();
+  check('Redo erases it again', (await tsig()) === sErased);
+  await p.click('#drUndo'); await idle();
+  // brush over a corridor, Restore, Clear
+  const corr = await p.evaluate(() => { const m = __mf.map, T = (x, y) => m.tiles[y * m.w + x]; for (let y = 3; y < m.h - 3; y++) for (let x = 3; x < m.w - 9; x++) { let ok = true; for (let i = 0; i < 6 && ok; i++) if (T(x + i, y) !== 1 || T(x + i, y - 1) !== 0 || T(x + i, y + 1) !== 0) ok = false; if (ok) return [x, y]; } return null; });
+  if (corr) {
+    await mode('erase', 0); await drag([corr[0] - 0.2, corr[1] + 0.5], [corr[0] + 6, corr[1] + 0.5]);
+    check('Erase brush: a generated corridor is wiped along the stroke (S = 1 wide)', (await tileAt(corr[0] + 2, corr[1])) === 0 && (await tileAt(corr[0] + 5, corr[1])) === 0 && (await edits()).includes('"x"'));
+    await mode('remove', 1); await drag([corr[0], corr[1] + 0.5], [corr[0] + 5.5, corr[1] + 0.5]);
+    check('Restore: puts the erased corridor back', (await tileAt(corr[0] + 2, corr[1])) === 1 && (await tileAt(corr[0] + 5, corr[1])) === 1);
+  } else check('found a generated corridor', false);
+  await mode('ebox'); await drag([rx + 0.5, ry + 0.5], [rx + rw - 0.5, ry + rh - 0.5]);
+  await p.click('#drClear'); await p.click('#drClear'); await idle();
+  check('Clear drawings brings erased generated rooms back too', (await tsig()) === sigG && (await edits()) === '[]');
+  await p.click('#drUndo'); await idle();
+  check('and undoing Clear erases them again', (await tileAt(rx + 1, ry + 1)) === 0);
+  await tv.close(); await p.click('#drDone');
+}
+// biome results: cave -> rock, forest -> trees (trails too), town -> lane grass / yard thicket, buildings stay
+for (const [type, seed] of [['cave', 'ERASEC'], ['forest', 'ERASEF'], ['town', 'ERASET']]) {
+  await load(type, seed); await openDraw();
+  const cen = await p.evaluate(() => [Math.floor(__mf.map.w / 2), Math.floor(__mf.map.h / 2)]);
+  const bx = cen[0] - 6, by = cen[1] - 4, bw = 12, bh = 8;
+  const before = await p.evaluate(([bx, by, bw, bh]) => { const m = __mf.map, c = {}; for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) { const v = m.tiles[(by + j) * m.w + bx + i]; c[v] = (c[v] || 0) + 1; } return c; }, [bx, by, bw, bh]);
+  await mode('ebox'); await drag([bx + 0.5, by + 0.5], [bx + bw - 0.5, by + bh - 0.5]);
+  const after = await p.evaluate(([bx, by, bw, bh]) => { const m = __mf.map, c = {}; for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) { const v = m.tiles[(by + j) * m.w + bx + i]; c[v] = (c[v] || 0) + 1; } return c; }, [bx, by, bw, bh]);
+  const blocked = await p.evaluate(([bx, by, bw, bh]) => { let n = 0, bad = 0; const m = __mf.map; for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) { const t = m.tiles[(by + j) * m.w + bx + i]; if (t === 3 || t === 0) { n++; if (DM.walkable(m, bx + i, by + j)) bad++; } } return [n, bad]; }, [bx, by, bw, bh]);
+  if (type === 'cave') check('cave: erased floor/water becomes rock, no floor left in the box', !after[1] && !after[2] && after[0] === bw * bh - 0 || (!after[1] && !after[2]), JSON.stringify([before, after]));
+  if (type === 'forest') check('forest: erased clearings and trail become trees (no grass/path left in the box except borders)', !after[4] && !after[5] && after[3] > before[3], JSON.stringify([before, after]));
+  if (type === 'town') check('town: lanes became grass/thicket, yards thicket, buildings untouched', !after[6] && !after[5] && after[7] === before[7] && !after[8] && !after[9], JSON.stringify([before, after]));
+  check(`${type}: erased squares block movement like walls/trees`, blocked[0] > 0 && blocked[1] === 0, JSON.stringify(blocked));
+  if (type === 'forest') {
+    check('regrown forest squares show tree art right away and the eraser leaves them alone', (await p.evaluate(([bx, by]) => DM.Trees.items().some((it) => it.fresh && it.x >= bx && it.x < bx + 12 && it.y >= by && it.y < by + 8), [bx, by])) && await (async () => { await brush2('erase', 0); await drag([bx + 4, by + 3], [bx + 7, by + 4]); return (await p.evaluate(() => DM.Trees.cutKeys().length)) === 0; })());
+    await p.click('#drStrip [data-brush="room"]');
+    const nt = await p.evaluate(() => DM.Trees.items().length); await mode('remove', 2); await drag([bx, by + 1], [bx + bw, by + 6]);
+    check('forest: Restore turns the box back into the generated clearing/trail', (await p.evaluate(() => DM.Trees.items().length)) < nt && (await p.evaluate(([bx, by, bw, bh]) => { const m = __mf.map, c = {}; for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) c[m.tiles[(by + j) * m.w + bx + i]] = 1; return Object.keys(c).includes('5') || Object.keys(c).includes('4'); }, [bx, by, bw, bh])));
+  }
+  await p.click('#drUndo'); await idle(); await p.click('#drDone');
+}
 
 // ---------------------------------------------------------------- phone: Large map at 4x CPU throttle, memory
 await load('dungeon', 'ROOMBIG', 'large'); await openDraw();

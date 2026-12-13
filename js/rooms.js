@@ -5,6 +5,8 @@
  *     ['c',x0,y0,x1,y1,width,v]     L-shaped corridor/trail (v 0: horizontal leg first, 1: vertical first), width 1 or 2
  *     ['f',[x,y,x,y,...]]           freeform floor squares
  *     ['e',[x,y,...]]               squares reverted to the generated map
+ *     ['x',[x,y,...]]               squares erased from the map (freeform): dungeon/cave floor -> rock, forest clearings/trails -> trees, town lanes -> grass, yards -> thicket
+ *     ['w',x,y,w,h]                 same, for a rectangle (Erase box)
  *     ['d',x,y,dx,dy,kind]          door on the edge between (x,y) and (x+dx,y+dy), dx,dy in {(1,0),(0,1)}; kind door|locked|arch|none
  *   apply() resets the map to its generated tiles/doors and replays the list, so undo/redo, saved maps, reload and the
  *   player/TV view all just carry the list. The base layer is re-rendered after a change (cached by tile hash). */
@@ -40,7 +42,7 @@
     || (d.x === x + dx && d.y === y + dy && d.dx === -dx && d.dy === -dy);
   function ensureBase(map) {
     if (map._base && map._base.length === map.tiles.length) return;
-    map._base = map.tiles.slice(); map._baseDoors = (map.doors || []).slice(); map._baseBuildings = (map.buildings || []).slice();
+    map._base = map.tiles.slice(); map._baseDoors = (map.doors || []).slice(); map._baseBuildings = (map.buildings || []).slice(); map._baseObjs = (map.objs || []).slice();
   }
   function valueFor(map, kind) { // tile written by an op of this kind (null = none)
     if (under(map)) return T.FLOOR;
@@ -53,10 +55,16 @@
     if (kind === 'r') return OUT.has(t) || t === T.GRASS || t === T.FIELD || t === T.GARDEN || t === T.PATH;
     return OUT.has(t) || (kind === 'c' && (t === T.GRASS || t === T.FIELD || t === T.GARDEN));
   }
+  // what an erased square turns into (null = left alone): solid rock underground, forest outdoors, grass for town lanes, thicket for town yards. Water, bridges, fences and buildings stay.
+  function wipeTile(map, t) {
+    if (under(map)) return t === T.FLOOR || t === T.WATER ? T.ROCK : null;
+    if (map.type === 'forest') return t === T.GRASS || t === T.PATH || t === T.FIELD || t === T.GARDEN || t === T.FLOOR ? T.TREE : null;
+    return t === T.PATH || t === T.COBBLE ? T.GRASS : t === T.GRASS || t === T.FIELD || t === T.GARDEN ? T.TREE : null; // town
+  }
   function applyOps(map, edits) {
     ensureBase(map);
     const W = map.w, H = map.h, tiles = map.tiles;
-    tiles.set(map._base); map.doors = map._baseDoors.slice(); map.buildings = map._baseBuildings.slice(); map.extraBuildings = []; map.newRooms = [];
+    tiles.set(map._base); map.objs = (map._baseObjs || map.objs || []).slice(); map.doors = map._baseDoors.slice(); map.buildings = map._baseBuildings.slice(); map.extraBuildings = []; map.newRooms = [];
     const walk = (x, y) => x >= 0 && y >= 0 && x < W && y < H && DM.walkable(map, x, y);
     const set = (x, y, kind) => {
       if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return false;
@@ -68,9 +76,12 @@
       map.doors = map.doors.filter((d) => !sameEdge(d, x, y, dx, dy));
       if (kind !== 'none') map.doors.push({ x, y, dx, dy, kind });
     };
+    const wipe = (x, y) => { if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return; const i = y * W + x, v = wipeTile(map, tiles[i]); if (v !== null) tiles[i] = v; };
     for (const op of edits) {
       const k = op[0];
-      if (k === 'r') {
+      if (k === 'x') { const a = op[1]; for (let i = 0; i < a.length; i += 2) wipe(a[i], a[i + 1]); }
+      else if (k === 'w') { const [, x, y, w, h] = op; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) wipe(x + i, y + j); }
+      else if (k === 'r') {
         const [, x, y, w, h] = op; for (const [cx, cy] of rectCells(x, y, w, h)) set(cx, cy, 'r');
         if (under(map) && w >= 3 && h >= 3) map.newRooms.push({ x, y, w, h });
       } else if (k === 'f') { const a = op[1]; for (let i = 0; i < a.length; i += 2) set(a[i], a[i + 1], 'f'); }
@@ -110,7 +121,11 @@
         map.doors.push(door); map.extraBuildings.push({ x, y, w, h, door, shape: 'rect', cells: rectCells(x, y, w, h) });
       }
     }
-    map.doors = map.doors.filter((d) => walk(d.x, d.y) || map.type === 'town');
+    // doors: one whose floor was erased goes away (underground: either side changed and no longer walkable)
+    const chg = (x, y) => x >= 0 && y >= 0 && x < W && y < H && tiles[y * W + x] !== map._base[y * W + x];
+    map.doors = map.doors.filter((d) => (walk(d.x, d.y) || map.type === 'town') && !(under(map) && (chg(d.x, d.y) || chg(d.x + d.dx, d.y + d.dy)) && !(walk(d.x, d.y) && walk(d.x + d.dx, d.y + d.dy))));
+    // generated props (chests, torches, stairs, bushes...) standing on a square that was erased are taken off the map with it
+    if (map.objs.length) map.objs = map.objs.filter((o) => { const x = Math.floor(o.x), y = Math.floor(o.y); return !(chg(x, y) && !walk(x, y)); });
     let n = 0; for (let i = 0; i < tiles.length; i++) if (tiles[i] !== map._base[i]) n++;
     R.cells = n;
     return n;
@@ -127,8 +142,9 @@
     for (const r of data) {
       if (!Array.isArray(r) || out.length >= MAX_OPS) continue; const k = r[0];
       if (k === 'r') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['r', x, y, w, h]); }
+      else if (k === 'w') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['w', x, y, w, h]); }
       else if (k === 'c') { const v = [1, 2, 3, 4].map((i) => I(r[i], 0, 4095)); const w = I(r[5], 1, 2), vv = I(r[6], 0, 1); if (v.includes(null) || w === null || vv === null) continue; out.push(['c', ...v, w, vv]); }
-      else if (k === 'f' || k === 'e') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
+      else if (k === 'f' || k === 'e' || k === 'x') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
       else if (k === 'd') { const x = I(r[1], 0, W), y = I(r[2], 0, H), dx = I(r[3], 0, 1), dy = I(r[4], 0, 1); if ([x, y, dx, dy].includes(null) || dx + dy !== 1 || !['door', 'locked', 'arch', 'none'].includes(r[5])) continue; out.push(['d', x, y, dx, dy, r[5]]); }
     }
     return out;
@@ -191,14 +207,36 @@
           if (rock(X - 1, Y)) { g.moveTo(x, y); g.lineTo(x, y + cp); } if (rock(X + 1, Y)) { g.moveTo(x + cp, y); g.lineTo(x + cp, y + cp); }
           if (rock(X, Y - 1)) { g.moveTo(x, y); g.lineTo(x + cp, y); } if (rock(X, Y + 1)) { g.moveTo(x, y + cp); g.lineTo(x + cp, y + cp); }
         }
+        for (const i of ch) { // erased squares: wall line along the edge shared with floor that stayed
+          if (map.tiles[i] !== 0) continue; const x = (i % w) * cp, y = ((i / w) | 0) * cp, X = i % w, Y = (i / w) | 0;
+          const flo = (xx, yy) => xx >= 0 && yy >= 0 && xx < w && yy < map.h && map.tiles[yy * w + xx] !== 0 && !chs.has(yy * w + xx);
+          if (flo(X - 1, Y)) { g.moveTo(x, y); g.lineTo(x, y + cp); } if (flo(X + 1, Y)) { g.moveTo(x + cp, y); g.lineTo(x + cp, y + cp); }
+          if (flo(X, Y - 1)) { g.moveTo(x, y); g.lineTo(x + cp, y); } if (flo(X, Y + 1)) { g.moveTo(x, y + cp); g.lineTo(x + cp, y + cp); }
+        }
         g.stroke();
       }
+      try { if (DM.redrawGridOnly) DM.redrawGridOnly(map, document.getElementById('cGrid'), cp); } catch (e) { /* grid follows at the full repaint */ }
       return true;
     } catch (e) { return false; }
+  }
+  // tokens standing on a square that is now wall/forest are moved to the nearest free square (DM only; the move is published with the next state)
+  function nudgeTokens() {
+    const api = R.api, map = R.map; if (!api || !map || api.ROLE !== 'dm' || !api.S) return;
+    let moved = 0;
+    for (const t of api.S.tokens || []) {
+      const f = Math.max(1, DM.sizeCells ? Math.ceil(DM.sizeCells(t.size)) : 1), fits = (x, y) => { for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) if (!DM.walkable(map, x + i, y + j)) return false; return true; };
+      const x0 = Math.floor(t.x), y0 = Math.floor(t.y); if (fits(x0, y0)) continue;
+      let best = null, bd = 1e9;
+      for (let r = 1; r <= 30 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x + f > map.w || y + f > map.h || !fits(x, y)) continue; const d = dx * dx + dy * dy; if (d < bd) { bd = d; best = [x, y]; } }
+      if (best) { t.x = best[0]; t.y = best[1]; moved++; }
+    }
+    if (moved) { api.renderTokens && api.renderTokens(); api.toast && api.toast(`Moved ${moved} token${moved === 1 ? '' : 's'} off erased ground`); }
   }
   R.refresh = function (done) {
     const api = R.api; if (!api || !api.rerender) { done && done(); return; }
     clearTimeout(lazyT);
+    nudgeTokens();
+    if (DM.Trees && DM.Trees.regrow) DM.Trees.regrow(); // forest/town: erased ground grows trees right away; the grid follows
     if (!R.shown || !quickPaint()) { R.flush(done); return; }
     R.dirty = true; lazyT = setTimeout(() => R.flush(), LAZY_MS); done && done();
   };
@@ -216,6 +254,12 @@
     const cx = Math.floor(fx), cy = Math.floor(fy), lx = fx - cx, ly = fy - cy;
     const d = [[lx, [cx, cy, 0, 1, -1, 0]], [1 - lx, [cx + 1, cy, 0, 1, 1, 0]], [ly, [cx, cy, 1, 0, 0, -1]], [1 - ly, [cx, cy + 1, 1, 0, 0, 1]]].sort((a, b) => a[0] - b[0])[0][1];
     return d; // [ex, ey, edx, edy, nx, ny]: edge starts at (ex,ey) running (edx,edy); neighbour offset (nx,ny)
+  };
+  // decor props (not trees/rocks/bushes) sitting on an erased square are hidden with it (and come back with Restore / undo)
+  R.hidden = (it) => {
+    const map = R.map; if (!map || !map._base || !R.edits.length || it.kind === 'tree' || it.kind === 'bush' || it.kind === 'rock') return false;
+    const x = Math.floor(it.x), y = Math.floor(it.y); if (x < 0 || y < 0 || x >= map.w || y >= map.h) return false;
+    const i = y * map.w + x; return map.tiles[i] !== map._base[i] && !DM.walkable(map, x, y);
   };
   R.doorAt = (x, y, dx, dy) => (R.map.doors || []).find((d) => sameEdge(d, x, y, dx, dy)) || null;
 

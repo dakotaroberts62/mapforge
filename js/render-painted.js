@@ -959,12 +959,12 @@
       const rooms = (map.rooms || []).filter((r) => r.w >= 3 && r.h >= 3);
       const nPool = Math.min(rooms.length, map.size === 'large' ? 7 : map.size === 'medium' ? 5 : 3);
       const shuffled = rng.shuffle(rooms.slice());
-      for (let i = 0; i < nPool; i++) { const r = shuffled[i]; lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); }
+      for (let i = 0; i < nPool; i++) { const r = shuffled[i]; if (map.tiles[Math.floor(r.y + r.h / 2) * map.w + Math.floor(r.x + r.w / 2)] === DM.T.ROCK) continue; /* erased room: no glow (the shuffle stays the same) */ lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); }
       if (!rooms.length) { // cave: seeded pools on floor
         const fl = [];
-        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (K(x, y) === 'floor' && !(map._base && map._base[y * map.w + x] !== DM.T.FLOOR)) fl.push([x, y]); // generated floor only: drawn rooms don't move the seeded pools
+        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (map._base ? map._base[y * map.w + x] === DM.T.FLOOR : K(x, y) === 'floor') fl.push([x, y]); // generated floor only (drawn rooms get their own pools); erased squares are skipped below, so the picks stay putn't move the seeded pools
         const n = map.size === 'large' ? 8 : 5;
-        for (let i = 0; i < n && fl.length; i++) { const [x, y] = fl.splice(rng.int(0, fl.length - 1), 1)[0]; lights.push([(x + 0.5) * cp, (y + 0.5) * cp, 3.4]); }
+        for (let i = 0; i < n && fl.length; i++) { const [x, y] = fl.splice(rng.int(0, fl.length - 1), 1)[0]; if (map.tiles[y * map.w + x] !== DM.T.FLOOR) continue; lights.push([(x + 0.5) * cp, (y + 0.5) * cp, 3.4]); }
       }
       for (const r of map.newRooms || []) lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); // drawn rooms (js/rooms.js) get a light pool too
       for (const [x, y, rc] of lights) {

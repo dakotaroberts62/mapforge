@@ -21,7 +21,9 @@
     key: (x, y) => y * 4096 + x,
     // generated items still standing (after erasures)
     items() { return G.list; },
-    isCut(x, y) { return G.cut.has(y * 4096 + x); },
+    // erased by the Draw eraser. Trees grown by the Room brush's Erase mode (tile was not a tree in the generated map) are fresh: never counted as erased
+    isCut(x, y) { if (!G.cut.has(y * 4096 + x)) return false; const m = G.map; if (!m || !m._base) return true; const i = y * m.w + x; return m.tiles[i] !== T.TREE || m._base[i] === T.TREE; },
+    regrow() { G.allMap = null; refresh(); },
     rebuild,
     encode: () => [...G.cut].sort((a, b) => a - b),
     decode(arr, map) { const s = new Set(); if (Array.isArray(arr)) for (const k of arr) if (Number.isInteger(k) && k >= 0 && (!map || ((k / 4096) | 0) < map.h && (k % 4096) < map.w)) s.add(k); return s; },
@@ -41,7 +43,7 @@
       // edge trees (next to open ground) a touch smaller, inner woods full size: keeps the canopy clusters readable
       let edge = false;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= map.h || map.tiles[yy * w + xx] !== T.TREE) { edge = true; break; } }
-      out.push({ id: 'g' + (y * w + x), kind: 'tree', x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
+      out.push({ id: 'g' + (y * w + x), kind: 'tree', fresh: !!(map._base && map._base[y * w + x] !== T.TREE), x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
         sc: (edge ? 0.9 : 0.97) + r4 * 0.14, dx: (hash(x, y, salt + 21) - 0.5) * 0.16, dy: (hash(x, y, salt + 22) - 0.5) * 0.16 });
     }
     for (const o of map.objs || []) {
@@ -56,7 +58,7 @@
   function rebuild() {
     const map = G.map; if (!map) { G.all = []; G.list = []; return; }
     if (G.allMap !== map) { G.all = buildAll(map); G.allMap = map; }
-    G.list = G.cut.size ? G.all.filter((it) => !G.cut.has(it.y * 4096 + it.x)) : G.all;
+    G.list = G.cut.size ? G.all.filter((it) => !(G.cut.has(it.y * 4096 + it.x) && !it.fresh)) : G.all;
   }
   // squares of erased generated trees / bushes / boulders get grid lines (render.js / render-painted.js grid code asks Trees.isCut) and no longer block movement
   function refreshGrid() {

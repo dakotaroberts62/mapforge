@@ -25,9 +25,10 @@
     return U.light;
   }
   // generated trees / bushes / boulders (js/trees.js) share this layer, drawn with the same decor art as drawn props
-  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(items) : items);
+  const shown = (items) => (DM.Rooms && DM.Rooms.edits.length ? items.filter((it) => !DM.Rooms.hidden(it)) : items); // props on erased ground (js/rooms.js) are hidden
+  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(shown(items)) : shown(items));
   // the seeded auto layout is computed on the generated map (drawn rooms don't reshuffle it)
-  const scatterBase = (m) => D.scatter(m && m._base ? Object.assign({}, m, { tiles: m._base, doors: m._baseDoors || m.doors, buildings: m._baseBuildings || m.buildings, newRooms: [], extraBuildings: [] }) : m);
+  const scatterBase = (m) => D.scatter(m && m._base ? Object.assign({}, m, { objs: m._baseObjs || m.objs, tiles: m._base, doors: m._baseDoors || m.doors, buildings: m._baseBuildings || m.buildings, newRooms: [], extraBuildings: [] }) : m);
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
@@ -191,7 +192,7 @@
     name: 'decor',
     init(api) {
       U.api = api;
-      DM.decorItems = () => U.items; // read-only access for night.js light sources
+      DM.decorItems = () => shown(U.items); // read-only access for night.js light sources
       const c = (U.canvas = document.createElement('canvas')); c.id = 'cDecor'; DM.soft(c);
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') buildPanel();

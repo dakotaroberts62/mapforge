@@ -41,8 +41,8 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 .dr-row .dt-strip{flex:1;min-width:0}
 @media (orientation:landscape) and (max-height:520px){ #drawTray .dr-row{flex:1;min-width:0} }
 
-.dr-modes{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.dr-modes[hidden]{display:none}
-.dr-modes button{flex:1 0 auto;min-height:36px;padding:0 9px;font-size:13px;border-radius:10px}
+.dr-modes{display:flex;gap:4px;flex-wrap:wrap}.dr-modes[hidden]{display:none}
+.dr-modes button{flex:1 1 auto;min-height:34px;padding:0 8px;font-size:13px;border-radius:10px}
 .dr-modes button[hidden]{display:none}
 .dr-modes button[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);color:var(--accent2);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent2)}
 #drRedo:disabled,#drUndo:disabled{opacity:.4}

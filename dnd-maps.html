@@ -231,8 +231,8 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 .dr-row .dt-strip{flex:1;min-width:0}
 @media (orientation:landscape) and (max-height:520px){ #drawTray .dr-row{flex:1;min-width:0} }
 
-.dr-modes{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.dr-modes[hidden]{display:none}
-.dr-modes button{flex:1 0 auto;min-height:36px;padding:0 9px;font-size:13px;border-radius:10px}
+.dr-modes{display:flex;gap:4px;flex-wrap:wrap}.dr-modes[hidden]{display:none}
+.dr-modes button{flex:1 1 auto;min-height:34px;padding:0 8px;font-size:13px;border-radius:10px}
 .dr-modes button[hidden]{display:none}
 .dr-modes button[aria-pressed=true]{background:#5a4116;border-color:var(--accent2);color:var(--accent2);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent2)}
 #drRedo:disabled,#drUndo:disabled{opacity:.4}
@@ -475,7 +475,7 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 (function (g) {
   'use strict';
   const DM = (g.DM = g.DM || {});
-  DM.BUILD = 'v1-28';
+  DM.BUILD = 'v1-29';
   const recent = (DM.recentLog = []);
   const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
   for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }
@@ -3440,12 +3440,12 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
       const rooms = (map.rooms || []).filter((r) => r.w >= 3 && r.h >= 3);
       const nPool = Math.min(rooms.length, map.size === 'large' ? 7 : map.size === 'medium' ? 5 : 3);
       const shuffled = rng.shuffle(rooms.slice());
-      for (let i = 0; i < nPool; i++) { const r = shuffled[i]; lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); }
+      for (let i = 0; i < nPool; i++) { const r = shuffled[i]; if (map.tiles[Math.floor(r.y + r.h / 2) * map.w + Math.floor(r.x + r.w / 2)] === DM.T.ROCK) continue; /* erased room: no glow (the shuffle stays the same) */ lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); }
       if (!rooms.length) { // cave: seeded pools on floor
         const fl = [];
-        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (K(x, y) === 'floor' && !(map._base && map._base[y * map.w + x] !== DM.T.FLOOR)) fl.push([x, y]); // generated floor only: drawn rooms don't move the seeded pools
+        for (let y = 1; y < map.h - 1; y++) for (let x = 1; x < map.w - 1; x++) if (map._base ? map._base[y * map.w + x] === DM.T.FLOOR : K(x, y) === 'floor') fl.push([x, y]); // generated floor only (drawn rooms get their own pools); erased squares are skipped below, so the picks stay putn't move the seeded pools
         const n = map.size === 'large' ? 8 : 5;
-        for (let i = 0; i < n && fl.length; i++) { const [x, y] = fl.splice(rng.int(0, fl.length - 1), 1)[0]; lights.push([(x + 0.5) * cp, (y + 0.5) * cp, 3.4]); }
+        for (let i = 0; i < n && fl.length; i++) { const [x, y] = fl.splice(rng.int(0, fl.length - 1), 1)[0]; if (map.tiles[y * map.w + x] !== DM.T.FLOOR) continue; lights.push([(x + 0.5) * cp, (y + 0.5) * cp, 3.4]); }
       }
       for (const r of map.newRooms || []) lights.push([(r.x + r.w / 2) * cp, (r.y + r.h / 2) * cp, Math.max(2.6, Math.min(r.w, r.h) * 0.75)]); // drawn rooms (js/rooms.js) get a light pool too
       for (const [x, y, rc] of lights) {
@@ -6211,9 +6211,10 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     return U.light;
   }
   // generated trees / bushes / boulders (js/trees.js) share this layer, drawn with the same decor art as drawn props
-  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(items) : items);
+  const shown = (items) => (DM.Rooms && DM.Rooms.edits.length ? items.filter((it) => !DM.Rooms.hidden(it)) : items); // props on erased ground (js/rooms.js) are hidden
+  const withGenerated = (items) => (DM.Trees && DM.Trees.active ? DM.Trees.items().concat(shown(items)) : shown(items));
   // the seeded auto layout is computed on the generated map (drawn rooms don't reshuffle it)
-  const scatterBase = (m) => D.scatter(m && m._base ? Object.assign({}, m, { tiles: m._base, doors: m._baseDoors || m.doors, buildings: m._baseBuildings || m.buildings, newRooms: [], extraBuildings: [] }) : m);
+  const scatterBase = (m) => D.scatter(m && m._base ? Object.assign({}, m, { objs: m._baseObjs || m.objs, tiles: m._base, doors: m._baseDoors || m.doors, buildings: m._baseBuildings || m.buildings, newRooms: [], extraBuildings: [] }) : m);
   function redraw() {
     const info = U.api && U.api.info, c = U.canvas; if (!info || !c) return;
     if (c.width !== info.W || c.height !== info.H) { c.width = info.W; c.height = info.H; }
@@ -6377,7 +6378,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     name: 'decor',
     init(api) {
       U.api = api;
-      DM.decorItems = () => U.items; // read-only access for night.js light sources
+      DM.decorItems = () => shown(U.items); // read-only access for night.js light sources
       const c = (U.canvas = document.createElement('canvas')); c.id = 'cDecor'; DM.soft(c);
       api.stage.insertBefore(c, api.tokLayer);
       if (api.ROLE === 'dm') buildPanel();
@@ -6464,7 +6465,9 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     key: (x, y) => y * 4096 + x,
     // generated items still standing (after erasures)
     items() { return G.list; },
-    isCut(x, y) { return G.cut.has(y * 4096 + x); },
+    // erased by the Draw eraser. Trees grown by the Room brush's Erase mode (tile was not a tree in the generated map) are fresh: never counted as erased
+    isCut(x, y) { if (!G.cut.has(y * 4096 + x)) return false; const m = G.map; if (!m || !m._base) return true; const i = y * m.w + x; return m.tiles[i] !== T.TREE || m._base[i] === T.TREE; },
+    regrow() { G.allMap = null; refresh(); },
     rebuild,
     encode: () => [...G.cut].sort((a, b) => a - b),
     decode(arr, map) { const s = new Set(); if (Array.isArray(arr)) for (const k of arr) if (Number.isInteger(k) && k >= 0 && (!map || ((k / 4096) | 0) < map.h && (k % 4096) < map.w)) s.add(k); return s; },
@@ -6484,7 +6487,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       // edge trees (next to open ground) a touch smaller, inner woods full size: keeps the canopy clusters readable
       let edge = false;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= map.h || map.tiles[yy * w + xx] !== T.TREE) { edge = true; break; } }
-      out.push({ id: 'g' + (y * w + x), kind: 'tree', x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
+      out.push({ id: 'g' + (y * w + x), kind: 'tree', fresh: !!(map._base && map._base[y * w + x] !== T.TREE), x, y, rot: Math.floor(r1 * 4), s: r3 < 0.3 ? 4 + Math.floor(r2 * 2) : Math.floor(r2 * 4), gen: 1,
         sc: (edge ? 0.9 : 0.97) + r4 * 0.14, dx: (hash(x, y, salt + 21) - 0.5) * 0.16, dy: (hash(x, y, salt + 22) - 0.5) * 0.16 });
     }
     for (const o of map.objs || []) {
@@ -6499,7 +6502,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   function rebuild() {
     const map = G.map; if (!map) { G.all = []; G.list = []; return; }
     if (G.allMap !== map) { G.all = buildAll(map); G.allMap = map; }
-    G.list = G.cut.size ? G.all.filter((it) => !G.cut.has(it.y * 4096 + it.x)) : G.all;
+    G.list = G.cut.size ? G.all.filter((it) => !(G.cut.has(it.y * 4096 + it.x) && !it.fresh)) : G.all;
   }
   // squares of erased generated trees / bushes / boulders get grid lines (render.js / render-painted.js grid code asks Trees.isCut) and no longer block movement
   function refreshGrid() {
@@ -6713,7 +6716,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     // generated trees / bushes / boulders (js/trees.js) can be erased too; remember which so undo can restore them
     const GT = DM.Trees;
     if (GT && GT.active) {
-      const hit = GT.items().filter((it) => Math.hypot(it.x + 0.5 - cx, it.y + 0.5 - cy) <= R + (it.kind === 'tree' ? 0.2 : 0));
+      const hit = GT.items().filter((it) => !it.fresh && Math.hypot(it.x + 0.5 - cx, it.y + 0.5 - cy) <= R + (it.kind === 'tree' ? 0.2 : 0));
       if (hit.length) { for (const it of hit) st.genCut.push(it.y * 4096 + it.x); GT.cutItems(hit); st.changed = true; }
     }
   }
@@ -6792,21 +6795,26 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (editsBefore) RM.setEdits([]);
     if (GT && cutBefore.length) GT.setCut(new Set()); if (B.undo.length > MAX_UNDO) B.undo.shift();
     U.items = U.items.filter((i) => !i.dr); B.paths = [];
-    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'}${editsBefore ? ', all drawn rooms' : ''} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
+    B.api.toast(`Cleared ${drawn.length} drawn prop${drawn.length === 1 ? '' : 's'}${editsBefore ? ', all room edits (drawn and erased)' : ''} and all paths${cutBefore.length ? `, restored ${cutBefore.length} erased map tree${cutBefore.length === 1 ? '' : 's'}/bush${cutBefore.length === 1 ? '' : 'es'}` : ''} (Undo brings them back)`);
     finishChange(!!editsBefore);
   }
 
 
   /* ------------------------------------------------------------------ rooms (js/rooms.js)
      Room / Corridor / Floor / Door / Remove sub-modes of the Room brush. A stroke becomes one or more edit ops on the map. */
-  const RM_MODES = ['room', 'corr', 'floor', 'door', 'remove'];
-  const RM_LABEL = { dungeon: ['Room', 'Corridor', 'Floor', 'Door', 'Remove'], cave: ['Room', 'Passage', 'Floor', 'Door', 'Remove'], forest: ['Clearing', 'Trail', 'Grass', '', 'Remove'], town: ['Building', 'Lane', 'Yard', '', 'Remove'] };
+  const RM_MODES = ['room', 'corr', 'floor', 'door', 'erase', 'ebox', 'remove'];
+  const RM_LABEL = {
+    dungeon: ['Room', 'Corridor', 'Floor', 'Door', 'Erase', 'Erase box', 'Restore'], cave: ['Room', 'Passage', 'Floor', 'Door', 'Erase', 'Erase box', 'Restore'],
+    forest: ['Clearing', 'Trail', 'Grass', '', 'Regrow', 'Regrow box', 'Restore'], town: ['Building', 'Lane', 'Yard', '', 'Erase', 'Erase box', 'Restore'],
+  };
   const RM_HINT = {
     room: (t) => (t === 'forest' ? 'Clearing · drag a rectangle to cut a clearing in the trees (tap = 3×3)' : t === 'town' ? 'Building · drag a rectangle for a new building (tap = 3×3)' : 'Room · drag a rectangle to carve a room (tap = 3×3)'),
     corr: (t) => (t === 'forest' || t === 'town' ? 'Trail · drag for a straight or L-shaped trail (S = 1 wide, M/L = 2)' : 'Corridor · drag for a straight or L-shaped corridor (S = 1 wide, M/L = 2)'),
     floor: () => 'Floor · paint single squares of floor',
     door: () => 'Door · tap a wall between two rooms, or the edge between two floor squares (tap again to change or remove)',
-    remove: () => 'Remove · drag over drawn rooms and corridors to take them back',
+    erase: (t) => (t === 'forest' ? 'Regrow · drag over clearings and trails to turn them back into forest' : t === 'town' ? 'Erase · drag over lanes (become grass) and yards (become thicket); buildings stay' : 'Erase · drag over rooms and corridors to turn them into solid rock'),
+    ebox: (t) => (t === 'forest' ? 'Regrow box · drag a rectangle to turn everything inside back into forest' : t === 'town' ? 'Erase box · drag a rectangle: lanes become grass, yards thicket; buildings stay' : 'Erase box · drag a rectangle to turn everything inside into solid rock'),
+    remove: () => 'Restore · drag over squares you carved or erased to put the original map back',
   };
   const underMap = () => { const m = B.api && B.api.map; return !!m && (m.type === 'dungeon' || m.type === 'cave'); };
   const interior = (v, max) => Math.max(1, Math.min(max - 2, v));
@@ -6819,24 +6827,24 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   function hidePreview() { const c = B.prev; if (c) { c.style.display = 'none'; c.width = c.height = 0; } }
   function stroke2ops(rs) {
     const map = B.api.map, W = map.w, H = map.h, [ax, ay] = rs.a, [bx, by] = rs.b;
-    if (rs.mode === 'room') { const x0 = interior(Math.min(ax, bx), W), x1 = interior(Math.max(ax, bx), W), y0 = interior(Math.min(ay, by), H), y1 = interior(Math.max(ay, by), H); return { ops: [['r', x0, y0, x1 - x0 + 1, y1 - y0 + 1]], label: `${x1 - x0 + 1} × ${y1 - y0 + 1}`, cells: DM.Rooms.rectCells(x0, y0, x1 - x0 + 1, y1 - y0 + 1) }; }
+    if (rs.mode === 'room' || rs.mode === 'ebox') { const x0 = interior(Math.min(ax, bx), W), x1 = interior(Math.max(ax, bx), W), y0 = interior(Math.min(ay, by), H), y1 = interior(Math.max(ay, by), H); return { ops: [[rs.mode === 'ebox' ? 'w' : 'r', x0, y0, x1 - x0 + 1, y1 - y0 + 1]], label: `${x1 - x0 + 1} × ${y1 - y0 + 1}`, cells: DM.Rooms.rectCells(x0, y0, x1 - x0 + 1, y1 - y0 + 1) }; }
     if (rs.mode === 'corr') {
       const x0 = interior(ax, W), y0 = interior(ay, H), x1 = interior(bx, W), y1 = interior(by, H), w = B.size === 0 ? 1 : 2, v = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1;
       const { cells } = DM.Rooms.corridorCells(x0, y0, x1, y1, w, v);
       return { ops: [['c', x0, y0, x1, y1, w, v]], label: `${Math.abs(x1 - x0) + Math.abs(y1 - y0) + 1} long · ${w} wide`, cells };
     }
     const flat = rs.flat; const cells = []; for (let i = 0; i < flat.length; i += 2) cells.push([flat[i], flat[i + 1]]);
-    return { ops: flat.length ? [[rs.mode === 'remove' ? 'e' : 'f', flat.slice()]] : [], label: `${cells.length} square${cells.length === 1 ? '' : 's'}`, cells };
+    return { ops: flat.length ? [[rs.mode === 'remove' ? 'e' : rs.mode === 'erase' ? 'x' : 'f', flat.slice()]] : [], label: `${cells.length} square${cells.length === 1 ? '' : 's'}`, cells };
   }
   function drawPreview() {
     const rs = B.rs, map = B.api.map, info = B.api.info; if (!rs || !map || !info) return hidePreview();
     const K = 8, c = roomPreviewCanvas(); if (c.width !== map.w * K) { c.width = map.w * K; c.height = map.h * K; }
     c.style.width = info.W + 'px'; c.style.height = info.H + 'px'; c.style.display = 'block';
     const x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height);
-    const { cells, label } = stroke2ops(rs), rm = rs.mode === 'remove';
+    const { cells, label } = stroke2ops(rs), rm = rs.mode === 'remove' || rs.mode === 'erase' || rs.mode === 'ebox';
     x.fillStyle = rm ? 'rgba(255,90,70,.38)' : 'rgba(255,211,107,.34)';
     for (const [cx, cy] of cells) x.fillRect(cx * K, cy * K, K, K);
-    if (rs.mode === 'room' && cells.length) { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const [cx, cy] of cells) { x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy); } x.lineWidth = 2; x.strokeStyle = '#ffd36b'; x.setLineDash([5, 3]); x.strokeRect(x0 * K + 1, y0 * K + 1, (x1 - x0 + 1) * K - 2, (y1 - y0 + 1) * K - 2); }
+    if ((rs.mode === 'room' || rs.mode === 'ebox') && cells.length) { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const [cx, cy] of cells) { x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy); } x.lineWidth = 2; x.strokeStyle = rs.mode === 'ebox' ? '#ff7a66' : '#ffd36b'; x.setLineDash([5, 3]); x.strokeRect(x0 * K + 1, y0 * K + 1, (x1 - x0 + 1) * K - 2, (y1 - y0 + 1) * K - 2); }
     if (cells.length) { const [cx, cy] = rs.b; x.font = 'bold 9px sans-serif'; x.textBaseline = 'middle'; const w = x.measureText(label).width + 6, lx = Math.max(0, Math.min(c.width - w, cx * K - w / 2)), ly = Math.max(6, (cy - 1) * K); x.fillStyle = 'rgba(20,14,8,.85)'; x.fillRect(lx, ly - 7, w, 14); x.fillStyle = '#ffd36b'; x.fillText(label, lx + 3, ly); }
     B.hintExtra = label; $('drHint').textContent = RM_HINT[rs.mode](map.type).split(' · ')[0] + ' · ' + label;
   }
@@ -6850,11 +6858,11 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       p.draw.started = true;
       const [sx, sy] = B.api.toCell(p.sx, p.sy), a = [Math.floor(sx), Math.floor(sy)];
       B.rs = { mode: B.rm, a, b: a.slice(), set: new Set(), flat: [], last: [sx, sy] };
-      if (B.rm === 'floor' || B.rm === 'remove') stampDisc(B.rs, sx, sy);
+      if (B.rm === 'floor' || B.rm === 'remove' || B.rm === 'erase') stampDisc(B.rs, sx, sy);
     }
     const rs = B.rs; if (!rs) return;
     const [fx, fy] = cellOf(p); rs.b = [Math.max(0, Math.min(map.w - 1, Math.floor(fx))), Math.max(0, Math.min(map.h - 1, Math.floor(fy)))];
-    if (rs.mode === 'floor' || rs.mode === 'remove') { const d = Math.hypot(fx - rs.last[0], fy - rs.last[1]), n = Math.max(1, Math.ceil(d / 0.4)); for (let i = 1; i <= n; i++) stampDisc(rs, rs.last[0] + (fx - rs.last[0]) * i / n, rs.last[1] + (fy - rs.last[1]) * i / n); rs.last = [fx, fy]; }
+    if (rs.mode === 'floor' || rs.mode === 'remove' || rs.mode === 'erase') { const d = Math.hypot(fx - rs.last[0], fy - rs.last[1]), n = Math.max(1, Math.ceil(d / 0.4)); for (let i = 1; i <= n; i++) stampDisc(rs, rs.last[0] + (fx - rs.last[0]) * i / n, rs.last[1] + (fy - rs.last[1]) * i / n); rs.last = [fx, fy]; }
     drawPreview();
   }
   function commitRoomOps(ops, msg) {
@@ -6882,13 +6890,14 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (B.rm === 'door') return doorTap(fx, fy);
     if (B.rm === 'corr') { B.api.toast('Drag to lay a corridor'); return; }
     if (B.rm === 'room') { const m = B.api.map; commitRoomOps([['r', interior(cx - 1, m.w), interior(cy - 1, m.h), 3, 3]]); return; }
+    if (B.rm === 'ebox') { const m = B.api.map; commitRoomOps([['w', interior(cx, m.w), interior(cy, m.h), 1, 1]], 'Nothing to erase there'); return; }
     const rs = { mode: B.rm, set: new Set(), flat: [] }; stampDisc(rs, fx, fy);
-    commitRoomOps(rs.flat.length ? [[B.rm === 'remove' ? 'e' : 'f', rs.flat]] : []);
+    commitRoomOps(rs.flat.length ? [[B.rm === 'remove' ? 'e' : B.rm === 'erase' ? 'x' : 'f', rs.flat]] : [], B.rm === 'erase' ? 'Nothing to erase there' : B.rm === 'remove' ? 'Nothing to restore there' : '');
   }
   function roomUp(p) {
     if (!p.draw.started) { roomTap(p); return; }
     const rs = B.rs; B.rs = null; hidePreview(); if (!rs) return;
-    const { ops } = stroke2ops(rs); if (ops.length) commitRoomOps(ops);
+    const { ops } = stroke2ops(rs); if (ops.length) commitRoomOps(ops, rs.mode === 'erase' || rs.mode === 'ebox' ? 'Nothing to erase there' : rs.mode === 'remove' ? 'Nothing to restore there' : '');
   }
   const roomCancel = () => { B.rs = null; hidePreview(); };
 
@@ -6970,7 +6979,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
         <button id="drDone" class="primary">Done</button>
       </div>
       <div class="dr-modes" id="drRoomModes" role="group" aria-label="Room tool" hidden>
-        <button data-rm="room">Room</button><button data-rm="corr">Corridor</button><button data-rm="floor">Floor</button><button data-rm="door">Door</button><button data-rm="remove">Remove</button>
+        <button data-rm="room">Room</button><button data-rm="corr">Corridor</button><button data-rm="floor">Floor</button><button data-rm="door">Door</button><button data-rm="erase">Erase</button><button data-rm="ebox">Erase box</button><button data-rm="remove">Restore</button>
       </div>
       <div class="dr-row">
         <div class="dt-strip" id="drStrip"></div>
@@ -7047,6 +7056,8 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
  *     ['c',x0,y0,x1,y1,width,v]     L-shaped corridor/trail (v 0: horizontal leg first, 1: vertical first), width 1 or 2
  *     ['f',[x,y,x,y,...]]           freeform floor squares
  *     ['e',[x,y,...]]               squares reverted to the generated map
+ *     ['x',[x,y,...]]               squares erased from the map (freeform): dungeon/cave floor -> rock, forest clearings/trails -> trees, town lanes -> grass, yards -> thicket
+ *     ['w',x,y,w,h]                 same, for a rectangle (Erase box)
  *     ['d',x,y,dx,dy,kind]          door on the edge between (x,y) and (x+dx,y+dy), dx,dy in {(1,0),(0,1)}; kind door|locked|arch|none
  *   apply() resets the map to its generated tiles/doors and replays the list, so undo/redo, saved maps, reload and the
  *   player/TV view all just carry the list. The base layer is re-rendered after a change (cached by tile hash). */
@@ -7082,7 +7093,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     || (d.x === x + dx && d.y === y + dy && d.dx === -dx && d.dy === -dy);
   function ensureBase(map) {
     if (map._base && map._base.length === map.tiles.length) return;
-    map._base = map.tiles.slice(); map._baseDoors = (map.doors || []).slice(); map._baseBuildings = (map.buildings || []).slice();
+    map._base = map.tiles.slice(); map._baseDoors = (map.doors || []).slice(); map._baseBuildings = (map.buildings || []).slice(); map._baseObjs = (map.objs || []).slice();
   }
   function valueFor(map, kind) { // tile written by an op of this kind (null = none)
     if (under(map)) return T.FLOOR;
@@ -7095,10 +7106,16 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     if (kind === 'r') return OUT.has(t) || t === T.GRASS || t === T.FIELD || t === T.GARDEN || t === T.PATH;
     return OUT.has(t) || (kind === 'c' && (t === T.GRASS || t === T.FIELD || t === T.GARDEN));
   }
+  // what an erased square turns into (null = left alone): solid rock underground, forest outdoors, grass for town lanes, thicket for town yards. Water, bridges, fences and buildings stay.
+  function wipeTile(map, t) {
+    if (under(map)) return t === T.FLOOR || t === T.WATER ? T.ROCK : null;
+    if (map.type === 'forest') return t === T.GRASS || t === T.PATH || t === T.FIELD || t === T.GARDEN || t === T.FLOOR ? T.TREE : null;
+    return t === T.PATH || t === T.COBBLE ? T.GRASS : t === T.GRASS || t === T.FIELD || t === T.GARDEN ? T.TREE : null; // town
+  }
   function applyOps(map, edits) {
     ensureBase(map);
     const W = map.w, H = map.h, tiles = map.tiles;
-    tiles.set(map._base); map.doors = map._baseDoors.slice(); map.buildings = map._baseBuildings.slice(); map.extraBuildings = []; map.newRooms = [];
+    tiles.set(map._base); map.objs = (map._baseObjs || map.objs || []).slice(); map.doors = map._baseDoors.slice(); map.buildings = map._baseBuildings.slice(); map.extraBuildings = []; map.newRooms = [];
     const walk = (x, y) => x >= 0 && y >= 0 && x < W && y < H && DM.walkable(map, x, y);
     const set = (x, y, kind) => {
       if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return false;
@@ -7110,9 +7127,12 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       map.doors = map.doors.filter((d) => !sameEdge(d, x, y, dx, dy));
       if (kind !== 'none') map.doors.push({ x, y, dx, dy, kind });
     };
+    const wipe = (x, y) => { if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return; const i = y * W + x, v = wipeTile(map, tiles[i]); if (v !== null) tiles[i] = v; };
     for (const op of edits) {
       const k = op[0];
-      if (k === 'r') {
+      if (k === 'x') { const a = op[1]; for (let i = 0; i < a.length; i += 2) wipe(a[i], a[i + 1]); }
+      else if (k === 'w') { const [, x, y, w, h] = op; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) wipe(x + i, y + j); }
+      else if (k === 'r') {
         const [, x, y, w, h] = op; for (const [cx, cy] of rectCells(x, y, w, h)) set(cx, cy, 'r');
         if (under(map) && w >= 3 && h >= 3) map.newRooms.push({ x, y, w, h });
       } else if (k === 'f') { const a = op[1]; for (let i = 0; i < a.length; i += 2) set(a[i], a[i + 1], 'f'); }
@@ -7152,7 +7172,11 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
         map.doors.push(door); map.extraBuildings.push({ x, y, w, h, door, shape: 'rect', cells: rectCells(x, y, w, h) });
       }
     }
-    map.doors = map.doors.filter((d) => walk(d.x, d.y) || map.type === 'town');
+    // doors: one whose floor was erased goes away (underground: either side changed and no longer walkable)
+    const chg = (x, y) => x >= 0 && y >= 0 && x < W && y < H && tiles[y * W + x] !== map._base[y * W + x];
+    map.doors = map.doors.filter((d) => (walk(d.x, d.y) || map.type === 'town') && !(under(map) && (chg(d.x, d.y) || chg(d.x + d.dx, d.y + d.dy)) && !(walk(d.x, d.y) && walk(d.x + d.dx, d.y + d.dy))));
+    // generated props (chests, torches, stairs, bushes...) standing on a square that was erased are taken off the map with it
+    if (map.objs.length) map.objs = map.objs.filter((o) => { const x = Math.floor(o.x), y = Math.floor(o.y); return !(chg(x, y) && !walk(x, y)); });
     let n = 0; for (let i = 0; i < tiles.length; i++) if (tiles[i] !== map._base[i]) n++;
     R.cells = n;
     return n;
@@ -7169,8 +7193,9 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     for (const r of data) {
       if (!Array.isArray(r) || out.length >= MAX_OPS) continue; const k = r[0];
       if (k === 'r') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['r', x, y, w, h]); }
+      else if (k === 'w') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['w', x, y, w, h]); }
       else if (k === 'c') { const v = [1, 2, 3, 4].map((i) => I(r[i], 0, 4095)); const w = I(r[5], 1, 2), vv = I(r[6], 0, 1); if (v.includes(null) || w === null || vv === null) continue; out.push(['c', ...v, w, vv]); }
-      else if (k === 'f' || k === 'e') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
+      else if (k === 'f' || k === 'e' || k === 'x') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
       else if (k === 'd') { const x = I(r[1], 0, W), y = I(r[2], 0, H), dx = I(r[3], 0, 1), dy = I(r[4], 0, 1); if ([x, y, dx, dy].includes(null) || dx + dy !== 1 || !['door', 'locked', 'arch', 'none'].includes(r[5])) continue; out.push(['d', x, y, dx, dy, r[5]]); }
     }
     return out;
@@ -7233,14 +7258,36 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
           if (rock(X - 1, Y)) { g.moveTo(x, y); g.lineTo(x, y + cp); } if (rock(X + 1, Y)) { g.moveTo(x + cp, y); g.lineTo(x + cp, y + cp); }
           if (rock(X, Y - 1)) { g.moveTo(x, y); g.lineTo(x + cp, y); } if (rock(X, Y + 1)) { g.moveTo(x, y + cp); g.lineTo(x + cp, y + cp); }
         }
+        for (const i of ch) { // erased squares: wall line along the edge shared with floor that stayed
+          if (map.tiles[i] !== 0) continue; const x = (i % w) * cp, y = ((i / w) | 0) * cp, X = i % w, Y = (i / w) | 0;
+          const flo = (xx, yy) => xx >= 0 && yy >= 0 && xx < w && yy < map.h && map.tiles[yy * w + xx] !== 0 && !chs.has(yy * w + xx);
+          if (flo(X - 1, Y)) { g.moveTo(x, y); g.lineTo(x, y + cp); } if (flo(X + 1, Y)) { g.moveTo(x + cp, y); g.lineTo(x + cp, y + cp); }
+          if (flo(X, Y - 1)) { g.moveTo(x, y); g.lineTo(x + cp, y); } if (flo(X, Y + 1)) { g.moveTo(x, y + cp); g.lineTo(x + cp, y + cp); }
+        }
         g.stroke();
       }
+      try { if (DM.redrawGridOnly) DM.redrawGridOnly(map, document.getElementById('cGrid'), cp); } catch (e) { /* grid follows at the full repaint */ }
       return true;
     } catch (e) { return false; }
+  }
+  // tokens standing on a square that is now wall/forest are moved to the nearest free square (DM only; the move is published with the next state)
+  function nudgeTokens() {
+    const api = R.api, map = R.map; if (!api || !map || api.ROLE !== 'dm' || !api.S) return;
+    let moved = 0;
+    for (const t of api.S.tokens || []) {
+      const f = Math.max(1, DM.sizeCells ? Math.ceil(DM.sizeCells(t.size)) : 1), fits = (x, y) => { for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) if (!DM.walkable(map, x + i, y + j)) return false; return true; };
+      const x0 = Math.floor(t.x), y0 = Math.floor(t.y); if (fits(x0, y0)) continue;
+      let best = null, bd = 1e9;
+      for (let r = 1; r <= 30 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x + f > map.w || y + f > map.h || !fits(x, y)) continue; const d = dx * dx + dy * dy; if (d < bd) { bd = d; best = [x, y]; } }
+      if (best) { t.x = best[0]; t.y = best[1]; moved++; }
+    }
+    if (moved) { api.renderTokens && api.renderTokens(); api.toast && api.toast(`Moved ${moved} token${moved === 1 ? '' : 's'} off erased ground`); }
   }
   R.refresh = function (done) {
     const api = R.api; if (!api || !api.rerender) { done && done(); return; }
     clearTimeout(lazyT);
+    nudgeTokens();
+    if (DM.Trees && DM.Trees.regrow) DM.Trees.regrow(); // forest/town: erased ground grows trees right away; the grid follows
     if (!R.shown || !quickPaint()) { R.flush(done); return; }
     R.dirty = true; lazyT = setTimeout(() => R.flush(), LAZY_MS); done && done();
   };
@@ -7258,6 +7305,12 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
     const cx = Math.floor(fx), cy = Math.floor(fy), lx = fx - cx, ly = fy - cy;
     const d = [[lx, [cx, cy, 0, 1, -1, 0]], [1 - lx, [cx + 1, cy, 0, 1, 1, 0]], [ly, [cx, cy, 1, 0, 0, -1]], [1 - ly, [cx, cy + 1, 1, 0, 0, 1]]].sort((a, b) => a[0] - b[0])[0][1];
     return d; // [ex, ey, edx, edy, nx, ny]: edge starts at (ex,ey) running (edx,edy); neighbour offset (nx,ny)
+  };
+  // decor props (not trees/rocks/bushes) sitting on an erased square are hidden with it (and come back with Restore / undo)
+  R.hidden = (it) => {
+    const map = R.map; if (!map || !map._base || !R.edits.length || it.kind === 'tree' || it.kind === 'bush' || it.kind === 'rock') return false;
+    const x = Math.floor(it.x), y = Math.floor(it.y); if (x < 0 || y < 0 || x >= map.w || y >= map.h) return false;
+    const i = y * map.w + x; return map.tiles[i] !== map._base[i] && !DM.walkable(map, x, y);
   };
   R.doorAt = (x, y, dx, dy) => (R.map.doors || []).find((d) => sameEdge(d, x, y, dx, dy)) || null;
 
