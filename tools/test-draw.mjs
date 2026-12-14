@@ -112,12 +112,12 @@ await p.click('#drUndo'); await p.waitForTimeout(200);
 check('undo of a path erase restores the single stroke', (await paths()).length === 1 && (await pix('cPath', 20, 18))[3] > 200);
 await p.click('#drUndo'); await p.waitForTimeout(200);
 check('undo of the path stroke removes it and frees the path canvas', (await paths()).length === 0 && await p.evaluate(() => document.getElementById('cPath').width === 0));
-// path style in a dungeon: grey flagstone, seams
+// path style in a dungeon: the dungeon's own floor stones (v1-30; was grey flagstone)
 await load('dungeon', 'DRAWD1'); await openDraw(); await brush('path', 1);
 const dpt = await p.evaluate(() => { const m = __mf.map; for (let y = 4; y < m.h - 4; y++) for (let x = 8; x < m.w - 14; x++) { let ok = true; for (let k = 0; k < 8; k++) if (m.tiles[y * m.w + x + k] === DM.T.ROCK) ok = false; if (ok) return [x, y]; } return [10, 10]; });
 await drag(line(dpt[0] + 0.5, dpt[1] + 0.5, dpt[0] + 8.5, dpt[1] + 0.5, 8));
 const dm1 = await pix('cPath', dpt[0] + 4.5, dpt[1] + 0.5);
-check('dungeon path is worn grey flagstone (not brown dirt)', dm1[3] > 240 && Math.abs(dm1[0] - dm1[2]) < 28 && dm1[0] > 60, `rgba ${dm1}`);
+check('dungeon path uses the dungeon floor stones (warm tan, opaque), not grey flagstone or brown dirt', dm1[3] > 240 && dm1[0] > dm1[2] + 8 && dm1[0] > 60, `rgba ${dm1}`);
 const seams = await p.evaluate(([x0, y0]) => { const c = document.getElementById('cPath'), cp = __mf.info.cp, g = c.getContext('2d', { willReadFrequently: true }); const d = g.getImageData(Math.round(x0 * cp), Math.round((y0 + 0.5) * cp), Math.round(8 * cp), 1).data; let lo = 1e9, hi = 0; for (let i = 0; i < d.length; i += 4) { const l = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, l); hi = Math.max(hi, l); } return hi - lo; }, dpt);
 check('flagstone texture has visible seams (luminance varies along the path)', seams > 60, `range ${seams}`);
 await p.click('#drUndo'); await p.waitForTimeout(150);

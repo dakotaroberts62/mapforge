@@ -1021,6 +1021,25 @@
   }
   DM.paintedClearCache = () => { while (tcache.length) { const e = tcache.pop(); e.main.width = e.main.height = e.grid.width = e.grid.height = 0; } };
 
+
+  /* Small repeating floor texture made with this map's own floor painters (stone slabs + blotches + grain for dungeons, packed earth for caves),
+     so paths drawn with the Draw tool (js/draw.js) get the same stones/colours as the generated floor. 6 x 4 squares, cached per seed + cell size. */
+  let ftile = null;
+  DM.paintedFloorTile = (map, cp) => {
+    const key = map.type + '|' + map.seed + '|' + cp;
+    if (ftile && ftile.key === key) return ftile.canvas;
+    const pal = THEME[map.type]; if (!pal || (map.type !== 'dungeon' && map.type !== 'cave')) return null;
+    const w = 6, h = 4, fake = { w, h, type: map.type, seed: map.seed }, rng = DM.makeRng(String(map.seed) + '|pathtile');
+    const c = document.createElement('canvas'); c.width = w * cp; c.height = h * cp; const x = c.getContext('2d');
+    x.fillStyle = map.type === 'cave' ? (pal.floor || '#7a6a55') : pal.grout; x.fillRect(0, 0, c.width, c.height);
+    if (map.type === 'cave') caveFloor(x, rng, fake, cp, pal, false);
+    else { stoneFloor(x, rng, fake, cp, pal, false); blotches(x, rng, w * cp, h * cp, w * h * 1.2, cp * 0.6, cp * 2.2, [[120, 98, 60], [235, 220, 175], [150, 130, 95]], 0.16); grain(x, rng, w * cp, h * cp, 0.07, Math.max(2, Math.round(cp / 16))); }
+    const gd = x.getImageData(0, 0, c.width, c.height); for (let i = 3; i < gd.data.length; i += 4) gd.data[i] = 255; x.putImageData(gd, 0, 0); // grain leaves the tile see-through; a drawn path must be opaque over whatever is under it
+    if (ftile) ftile.canvas.width = ftile.canvas.height = 0;
+    ftile = { key, canvas: c }; return c;
+  };
+  DM.paintedBlobSprite = blobSprite; // soft colour blotch sprite (outdoor drawn paths use the generated dirt-path mottling)
+
   /* =================================================================== entry */
   DM.renderClassic = classic;
   DM.redrawGridOnly = (map, grid, cp) => { // re-stroke just the grid layer (grid strength / night changed) without re-rendering the map

@@ -7,6 +7,7 @@
  *     ['e',[x,y,...]]               squares reverted to the generated map
  *     ['x',[x,y,...]]               squares erased from the map (freeform): dungeon/cave floor -> rock, forest clearings/trails -> trees, town lanes -> grass, yards -> thicket
  *     ['w',x,y,w,h]                 same, for a rectangle (Erase box)
+ *     ['p',[x,y,...]]               generated path squares taken off the map (Eraser brush): trail/lane/road -> the terrain around it (grass, trees, fields), bridge -> water, dungeon corridor floor (outside every room) -> rock
  *     ['d',x,y,dx,dy,kind]          door on the edge between (x,y) and (x+dx,y+dy), dx,dy in {(1,0),(0,1)}; kind door|locked|arch|none
  *   apply() resets the map to its generated tiles/doors and replays the list, so undo/redo, saved maps, reload and the
  *   player/TV view all just carry the list. The base layer is re-rendered after a change (cached by tile hash). */
@@ -58,8 +59,33 @@
   // what an erased square turns into (null = left alone): solid rock underground, forest outdoors, grass for town lanes, thicket for town yards. Water, bridges, fences and buildings stay.
   function wipeTile(map, t) {
     if (under(map)) return t === T.FLOOR || t === T.WATER ? T.ROCK : null;
+    if (t === T.BRIDGE) return T.WATER; // a bridge is cleared back to the stream
     if (map.type === 'forest') return t === T.GRASS || t === T.PATH || t === T.FIELD || t === T.GARDEN || t === T.FLOOR ? T.TREE : null;
     return t === T.PATH || t === T.COBBLE ? T.GRASS : t === T.GRASS || t === T.FIELD || t === T.GARDEN ? T.TREE : null; // town
+  }
+  // path squares the Eraser brush can take off: outdoor trail/lane/road/bridge tiles; in a dungeon the floor outside every room (corridors, incl. drawn ones). Caves have no
+  // corridor/room distinction, so cave passages go with Erase / Erase box.
+  const inRoom = (map, x, y) => { for (const r of map.rooms || []) if (x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) return true; for (const r of map.newRooms || []) if (x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) return true; return false; };
+  function pathKind(map, t, x, y) {
+    if (map.type === 'cave') return false;
+    if (map.type === 'dungeon') return t === T.FLOOR && !inRoom(map, x, y);
+    return t === T.PATH || t === T.COBBLE || t === T.BRIDGE;
+  }
+  R.isPathCell = (x, y) => { const m = R.map; if (!m || x < 1 || y < 1 || x > m.w - 2 || y > m.h - 2) return false; return pathKind(m, m.tiles[y * m.w + x], x, y); };
+  // the terrain a removed outdoor path square becomes: the commonest of grass / trees / field / garden around it (nearest ring that has any)
+  function around(map, snap, x, y) {
+    const W = map.w, H = map.h, ORD = [T.GRASS, T.TREE, T.FIELD, T.GARDEN];
+    for (let r = 1; r <= 6; r++) {
+      const n = [0, 0, 0, 0];
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const k = ORD.indexOf(snap[yy * W + xx]); if (k >= 0) n[k]++;
+      }
+      let b = -1; for (let k = 0; k < 4; k++) if (n[k] && (b < 0 || n[k] > n[b])) b = k;
+      if (b >= 0) return ORD[b];
+    }
+    return T.GRASS;
   }
   function applyOps(map, edits) {
     ensureBase(map);
@@ -79,7 +105,15 @@
     const wipe = (x, y) => { if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return; const i = y * W + x, v = wipeTile(map, tiles[i]); if (v !== null) tiles[i] = v; };
     for (const op of edits) {
       const k = op[0];
-      if (k === 'x') { const a = op[1]; for (let i = 0; i < a.length; i += 2) wipe(a[i], a[i + 1]); }
+      if (k === 'p') { // Eraser brush on generated paths
+        const a = op[1], snap = tiles.slice();
+        for (let i = 0; i < a.length; i += 2) {
+          const x = a[i], y = a[i + 1]; if (x < 1 || y < 1 || x > W - 2 || y > H - 2) continue;
+          const j = y * W + x, t = tiles[j]; if (!pathKind(map, t, x, y)) continue;
+          tiles[j] = under(map) ? T.ROCK : t === T.BRIDGE ? T.WATER : around(map, snap, x, y);
+        }
+      }
+      else if (k === 'x') { const a = op[1]; for (let i = 0; i < a.length; i += 2) wipe(a[i], a[i + 1]); }
       else if (k === 'w') { const [, x, y, w, h] = op; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) wipe(x + i, y + j); }
       else if (k === 'r') {
         const [, x, y, w, h] = op; for (const [cx, cy] of rectCells(x, y, w, h)) set(cx, cy, 'r');
@@ -144,7 +178,7 @@
       if (k === 'r') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['r', x, y, w, h]); }
       else if (k === 'w') { const x = I(r[1], 0, W), y = I(r[2], 0, H), w = I(r[3], 1, W), h = I(r[4], 1, H); if ([x, y, w, h].includes(null)) continue; out.push(['w', x, y, w, h]); }
       else if (k === 'c') { const v = [1, 2, 3, 4].map((i) => I(r[i], 0, 4095)); const w = I(r[5], 1, 2), vv = I(r[6], 0, 1); if (v.includes(null) || w === null || vv === null) continue; out.push(['c', ...v, w, vv]); }
-      else if (k === 'f' || k === 'e' || k === 'x') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
+      else if (k === 'f' || k === 'e' || k === 'x' || k === 'p') { const a = Array.isArray(r[1]) ? r[1] : []; const c = []; for (let i = 0; i + 1 < a.length && cells < MAX_CELLS * 4; i += 2) { const x = I(a[i], 0, W - 1), y = I(a[i + 1], 0, H - 1); if (x === null || y === null) continue; c.push(x, y); cells++; } if (c.length) out.push([k, c]); }
       else if (k === 'd') { const x = I(r[1], 0, W), y = I(r[2], 0, H), dx = I(r[3], 0, 1), dy = I(r[4], 0, 1); if ([x, y, dx, dy].includes(null) || dx + dy !== 1 || !['door', 'locked', 'arch', 'none'].includes(r[5])) continue; out.push(['d', x, y, dx, dy, r[5]]); }
     }
     return out;
