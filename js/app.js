@@ -539,6 +539,7 @@
       // only walkable footprints (DM.walkable) and never over another token; if the exact cell is blocked, slide along one axis
       const to = [[nx, ny], [nx, t.y], [t.x, ny]].find(([x, y]) => tokFree(t, x, y, cells));
       if (to && (to[0] !== t.x || to[1] !== t.y)) {
+        if (t.kind === 'pc') { const cs = DM.sizeCells(t.size); (p.path || (p.path = [])).push([t.x, t.y, cs], [to[0], to[1], cs]); } // squares crossed, so traps are checked along the whole drag
         t.x = to[0]; t.y = to[1];
         const el = els.get(t.id); el.style.left = t.x * info.cp + 'px'; el.style.top = t.y * info.cp + 'px';
         publish();
@@ -574,7 +575,9 @@
         else if (!pv()) { S.sel = S.sel === p.tok.id ? null : p.tok.id; renderTokens(); }
       } else {
         settleToken(p.tok); // safety net: never leave a token overlapping another / on an unwalkable cell
-        revealAround(p.tok); commit();
+        revealAround(p.tok);
+        if (p.tok.kind === 'pc' && p.path && DM.Traps && DM.Traps.checkPath) DM.Traps.checkPath(p.tok, p.path);
+        commit();
       }
     } else if (p.type === 'brush') saveMap();
     else if (p.type === 'ext') { if (p.ext.onPointerUp) p.ext.onPointerUp(p, e); }
@@ -917,7 +920,7 @@
 
   /* ------------------------------------------------------------ boot */
   function boot() {
-    ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit, rerender });
+    ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit, rerender, fogDirty });
     if (ROLE === 'player') {
       // compact bottom-right zoom / fit / fullscreen controls (Sync puts the Room pill right beside them)
       const bar = document.createElement('div'); bar.id = 'pvControls';

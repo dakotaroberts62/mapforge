@@ -130,9 +130,29 @@
     ctx.restore();
   }
 
+  // v1-34: triggered traps get a bold high-contrast ring + corner badge drawn OVER the token layer, so they stay unmistakable
+  // even while the PC that set them off stands on the same square.
+  const RING = { pit: '#ffb15a', spike: '#ff6a55', bear: '#e3ecf5', fire: '#ffc23a', dart: '#8dff6a', trip: '#ffd85a' };
+  function drawRing(ctx, tr, ox, oy, size) {
+    const col = RING[tr.kind] || '#ffb15a', cx = ox + size / 2, cy = oy + size / 2;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(8,5,3,.85)'; ctx.lineWidth = Math.max(3, size * 0.13);
+    ctx.strokeRect(ox + size * 0.06, oy + size * 0.06, size * 0.88, size * 0.88);
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, size * 0.065);
+    ctx.strokeRect(ox + size * 0.06, oy + size * 0.06, size * 0.88, size * 0.88);
+    // corner badge with the trap icon
+    const bx = ox + size * 0.8, by = oy + size * 0.2, br = size * 0.19;
+    ctx.fillStyle = 'rgba(12,8,5,.92)'; ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.5, size * 0.04); ctx.stroke();
+    ctx.font = `${Math.round(br * 1.25)}px system-ui, "Segoe UI Emoji", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff'; ctx.fillText((KIND_MAP[tr.kind] || KINDS[0]).icon, bx, by + br * 0.06);
+    ctx.restore();
+  }
+
   /* ---- CSS ---- */
   const CSS = `
-#trapLayer{position:absolute;left:0;top:0;width:0;height:0;z-index:3;pointer-events:none}
+#trapLayer{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
 .trap{position:absolute;pointer-events:none}
 .trap canvas{width:100%;height:100%;display:block;position:static!important}
 body.pv .trap.armed{display:none}
@@ -156,7 +176,7 @@ body.pv .trap.armed{display:none}
     const api = ST.api; if (!api) return null;
     if (!ST.layer) {
       ST.layer = document.createElement('div'); ST.layer.id = 'trapLayer';
-      api.stage.insertBefore(ST.layer, api.tokLayer);
+      api.stage.insertBefore(ST.layer, api.tokLayer.nextSibling); // above the tokens (a PC standing on a triggered trap must not hide it), below the fog
     }
     return ST.layer;
   }
@@ -181,6 +201,7 @@ body.pv .trap.armed{display:none}
         c.width = c.height = px;
         const x = c.getContext('2d'); x.clearRect(0, 0, px, px);
         drawArt(x, tr, 0, 0, px, armed);
+        if (!armed) drawRing(x, tr, 0, 0, px);
       }
       el.style.left = tr.x * cp + 'px'; el.style.top = tr.y * cp + 'px';
       el.style.width = el.style.height = cp + 'px';
@@ -225,7 +246,7 @@ body.pv .trap.armed{display:none}
       for (const tr of ST.traps) {
         if (tr.triggered) continue;
         if (tr.x >= x0 && tr.x <= x1 && tr.y >= y0 && tr.y <= y1) {
-          tr.triggered = true; tr._flash = true; triggeredCount++;
+          tr.triggered = true; tr._flash = true; uncover(tr); triggeredCount++;
           const kn = (KIND_MAP[tr.kind] || KINDS[0]).name;
           names.push(tr.note ? `${kn} (${tr.note})` : kn);
         }
@@ -238,6 +259,28 @@ body.pv .trap.armed{display:none}
     return triggeredCount;
   }
 
+  // a trap that goes off on a square the players can see should be visible: if fog covers the trap square but a PC stands on/next to it, uncover that square
+  function uncover(tr) {
+    const api = ST.api, S = api && api.S; if (!S || !S.fog || !S.fog.on) return;
+    const f = S.fog; if (tr.x < 0 || tr.y < 0 || tr.x >= f.w || tr.y >= f.h || f.cells[tr.y * f.w + tr.x]) return;
+    const near = (S.tokens || []).some((t) => { if (t.kind !== 'pc' || t.hidden) return false; const c = DM.sizeCells(t.size); const x0 = Math.floor(t.x) - 1, y0 = Math.floor(t.y) - 1, x1 = Math.floor(t.x + Math.max(0.01, c - 0.01)) + 1, y1 = Math.floor(t.y + Math.max(0.01, c - 0.01)) + 1; return tr.x >= x0 && tr.x <= x1 && tr.y >= y0 && tr.y <= y1; });
+    if (near) { f.cells[tr.y * f.w + tr.x] = 1; if (api.fogDirty) api.fogDirty(); } // redraw the DM fog too (commit() does not redraw fog)
+  }
+  // PC dragged across traps: every square its footprint passed over during the drag counts as stepped on
+  function checkPath(tok, path) {
+    if (!ST.traps.length || !tok || tok.kind !== 'pc' || tok.hidden || !Array.isArray(path)) return 0;
+    let n = 0; const names = [];
+    for (const [px, py, cs] of path) {
+      const x0 = Math.floor(px), y0 = Math.floor(py);
+      const x1 = Math.floor(px + Math.max(0.01, cs - 0.01)), y1 = Math.floor(py + Math.max(0.01, cs - 0.01));
+      for (const tr of ST.traps) {
+        if (tr.triggered) continue;
+        if (tr.x >= x0 && tr.x <= x1 && tr.y >= y0 && tr.y <= y1) { tr.triggered = true; tr._flash = true; uncover(tr); n++; const kn = (KIND_MAP[tr.kind] || KINDS[0]).name; names.push(tr.note ? `${kn} (${tr.note})` : kn); }
+      }
+    }
+    if (n) { render(); if (ST.api && ST.api.toast) ST.api.toast(`⚠️ ${names.join(', ')} triggered!`, 3600); }
+    return n;
+  }
   function commitTraps() {
     render();
     if (ST.api) { ST.api.saveMap(); ST.api.publish(true); }
@@ -321,7 +364,7 @@ body.pv .trap.armed{display:none}
     };
     $('trToggle').onclick = () => {
       const tr = trapById(ST.sel); if (!tr) return;
-      tr.triggered = !tr.triggered; if (tr.triggered) tr._flash = true;
+      tr.triggered = !tr.triggered; if (tr.triggered) { tr._flash = true; uncover(tr); }
       commitTraps();
       ST.api.toast(tr.triggered ? `⚠️ ${(KIND_MAP[tr.kind] || KINDS[0]).name} revealed!` : 'Trap re-armed (hidden from players)');
     };
@@ -339,6 +382,7 @@ body.pv .trap.armed{display:none}
     state: ST,
     drawArt,
     checkTokens,
+    checkPath,
     add(kind, x, y, note) {
       if (!KIND_MAP[kind] || !ST.api || !ST.api.map) return null;
       const map = ST.api.map;
@@ -348,7 +392,7 @@ body.pv .trap.armed{display:none}
       const tr = { id: uid(), kind, x, y, triggered: false, note: String(note || '').slice(0, 80) };
       ST.traps.push(tr); commitTraps(); return tr;
     },
-    trigger(id) { const tr = trapById(id); if (!tr) return false; tr.triggered = true; tr._flash = true; commitTraps(); return true; },
+    trigger(id) { const tr = trapById(id); if (!tr) return false; tr.triggered = true; tr._flash = true; uncover(tr); commitTraps(); return true; },
     rearm(id) { const tr = trapById(id); if (!tr) return false; tr.triggered = false; commitTraps(); return true; },
     remove(id) { const n = ST.traps.length; ST.traps = ST.traps.filter((t) => t.id !== id); if (ST.sel === id) ST.sel = null; if (ST.traps.length !== n) commitTraps(); return ST.traps.length !== n; },
     enterPlace,
@@ -422,7 +466,7 @@ body.pv .trap.armed{display:none}
       const cp = info.cp;
       for (const tr of ST.traps) {
         if (!tr.triggered) continue;
-        drawArt(ctx, tr, tr.x * cp, tr.y * cp, cp, false);
+        drawArt(ctx, tr, tr.x * cp, tr.y * cp, cp, false); drawRing(ctx, tr, tr.x * cp, tr.y * cp, cp);
       }
     },
   });
