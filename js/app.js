@@ -465,7 +465,7 @@
   const ptrs = new Map();
   let pinch = null, lastTap = { t: 0, x: 0, y: 0 };
   vp.addEventListener('pointerdown', (e) => {
-    if (ROLE === 'player') { goFullscreen(); return; }
+    if (ROLE === 'player') { if (!(e.target.closest && e.target.closest('#waitRoom, #roomPill, #roomOverlay'))) goFullscreen(); return; } // room-code entry: no fullscreen jump while typing the code
     if (e.target.closest('#tokBar,#toast')) return;
     if (!info) return;
     try { vp.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }

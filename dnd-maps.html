@@ -475,7 +475,7 @@ body.decor-edit #tokBar,body.draw-edit #tokBar{display:none}
 (function (g) {
   'use strict';
   const DM = (g.DM = g.DM || {});
-  DM.BUILD = 'v1-31';
+  DM.BUILD = 'v1-32';
   const recent = (DM.recentLog = []);
   const keep = (k, a) => { try { recent.push(k + ' ' + [].map.call(a, (x) => (x && x.message) || (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' ').slice(0, 200)); if (recent.length > 12) recent.shift(); } catch (e) { /* ignore */ } };
   for (const k of ['warn', 'error']) { const o = console[k].bind(console); console[k] = function () { keep(k, arguments); return o.apply(null, arguments); }; }
@@ -4943,7 +4943,17 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
 #waitRoomRow{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
 #roomIn{width:5.2em!important;font:700 44px/1 ui-monospace,Menlo,Consolas,monospace!important;letter-spacing:.2em;text-align:center;text-transform:uppercase;min-height:72px!important;padding:0 0 0 .2em!important}
 #btnRoomGo{min-height:72px;font-size:22px;padding:0 26px}
-#roomWaitStatus{font-size:16px;min-height:1.4em;opacity:.9}`;
+#roomWaitStatus{font-size:16px;min-height:1.4em;opacity:.9}
+#roomPill{position:fixed;right:10px;bottom:10px;z-index:40;min-height:40px;padding:0 12px;border-radius:20px;font-size:15px;opacity:.55;background:rgba(20,15,10,.85)}
+#roomPill:focus,#roomPill:hover{opacity:1}
+#roomOverlay{position:fixed;inset:0;z-index:45;display:flex;align-items:center;justify-content:center;background:rgba(11,9,7,.94);color:var(--dim);text-align:center}
+#roomOverlay[hidden]{display:none}
+#roomOverlay .card{display:flex;flex-direction:column;align-items:center;gap:12px;padding:20px}
+#roomOverlay h2{margin:0;color:var(--accent2);font-size:26px}
+#roomOverlay input{width:5.2em;font:700 44px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase;min-height:72px;padding:0 0 0 .2em;background:#120e0a;border:1px solid var(--line);border-radius:10px;color:inherit}
+#roomOverlay .rowb{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+#roomOverlay button.big{min-height:72px;font-size:22px;padding:0 26px}
+#roomOvStatus{font-size:16px;min-height:1.4em}`;
   function uiDM() {
     const anchor = $('castStatus'); if (!anchor || $('roomBox')) return;
     g.document.head.appendChild(el('style', {}, css));
@@ -4983,16 +4993,43 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
       <div id="waitRoomRow"><input id="roomIn" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" aria-label="Room code" placeholder="CODE">
       <button id="btnRoomGo" class="accent">Connect</button></div><div id="roomWaitStatus" role="status"></div>`);
     (w.firstElementChild || w).appendChild(box);
-    box.addEventListener('click', (e) => e.stopPropagation());
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'dblclick']) box.addEventListener(ev, (e) => e.stopPropagation());
     const inp = $('roomIn');
     inp.addEventListener('input', () => { const p = inp.selectionStart; inp.value = norm(inp.value); try { inp.setSelectionRange(p, p); } catch (e) { /* ignore */ } });
     const go = () => { const c = norm(inp.value); if (!valid(c)) { $('roomWaitStatus').textContent = 'Type the 4-character code shown on the DM screen'; return; } R.join(c); try { history.replaceState(null, '', location.pathname + '?view=player&room=' + c); } catch (e) { /* ignore */ } };
     $('btnRoomGo').onclick = go;
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); inp.blur(); } });
     R.onChange(() => { if (R.role === 'player') $('roomWaitStatus').textContent = R.status().text; });
+    // small corner button + overlay so a room code can be entered or changed even when a map is already showing
+    // (e.g. the player view already got the map from a DM tab in the same browser through BroadcastChannel, which hides #waiting)
+    const pill = el('button', { id: 'roomPill', type: 'button', title: 'Enter or change the room code' }, '🔑 Room');
+    const ov = el('div', { id: 'roomOverlay', hidden: '' }, `<div class="card"><h2>Room code</h2><div class="lbl">Enter the 4-character code shown on the DM screen</div>
+      <div class="rowb"><input id="roomOvIn" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code" placeholder="CODE"><button id="btnRoomOvGo" class="accent big">Connect</button></div>
+      <div id="roomOvStatus" role="status"></div><div class="rowb"><button id="btnRoomOvClose">Close</button><button id="btnRoomOvLeave" hidden>Leave room</button></div></div>`);
+    g.document.body.appendChild(pill); g.document.body.appendChild(ov);
+    for (const ev of ['click', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'dblclick']) { pill.addEventListener(ev, (e) => e.stopPropagation()); ov.addEventListener(ev, (e) => e.stopPropagation()); }
+    const oin = $('roomOvIn');
+    oin.addEventListener('input', () => { oin.value = norm(oin.value); });
+    const openOv = () => { ov.hidden = false; oin.value = R.role === 'player' ? R.code : ''; $('btnRoomOvLeave').hidden = R.role !== 'player'; $('roomOvStatus').textContent = R.role === 'player' ? R.status().text : ''; setTimeout(() => { try { oin.focus(); } catch (e) { /* ignore */ } }, 50); };
+    const closeOv = () => { ov.hidden = true; };
+    pill.onclick = openOv;
+    $('btnRoomOvClose').onclick = closeOv;
+    $('btnRoomOvLeave').onclick = () => { R.stop(); try { history.replaceState(null, '', location.pathname + '?view=player'); } catch (e) { /* ignore */ } $('roomOvStatus').textContent = 'Left the room'; $('btnRoomOvLeave').hidden = true; };
+    const goOv = () => { const c = norm(oin.value); if (!valid(c)) { $('roomOvStatus').textContent = 'Type the 4-character code shown on the DM screen'; return; } inp.value = c; R.join(c); try { history.replaceState(null, '', location.pathname + '?view=player&room=' + c); } catch (e) { /* ignore */ } $('btnRoomOvLeave').hidden = false; };
+    $('btnRoomOvGo').onclick = goOv;
+    oin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); goOv(); oin.blur(); } if (e.key === 'Escape') closeOv(); });
+    R.onChange(() => {
+      if (R.role !== 'player' || ov.hidden) return;
+      $('roomOvStatus').textContent = R.status().text;
+      if (R.gotState && !closeT) closeT = setTimeout(() => { closeT = 0; if (R.gotState) closeOv(); }, 900);
+    });
+    S._listeners.message.push(() => { // a state arrived through the room: close the overlay
+      if (R.role === 'player' && R.gotState && !ov.hidden && !closeT) closeT = setTimeout(() => { closeT = 0; if (R.gotState) closeOv(); }, 900);
+    });
     const q = norm(new URLSearchParams(location.search).get('room'));
     if (valid(q)) { inp.value = q; R.join(q); }
   }
+  let closeT = 0;
   const boot = () => { if (new URLSearchParams(location.search).get('view') === 'player' || S.isReceiver) uiPlayer(); else uiDM(); };
   if (g.document.readyState === 'loading') g.document.addEventListener('DOMContentLoaded', boot); else boot();
 })(window);
@@ -9921,7 +9958,7 @@ window.DM_BUNDLED_MONSTER_MANIFEST = {
   const ptrs = new Map();
   let pinch = null, lastTap = { t: 0, x: 0, y: 0 };
   vp.addEventListener('pointerdown', (e) => {
-    if (ROLE === 'player') { goFullscreen(); return; }
+    if (ROLE === 'player') { if (!(e.target.closest && e.target.closest('#waitRoom, #roomPill, #roomOverlay'))) goFullscreen(); return; } // room-code entry: no fullscreen jump while typing the code
     if (e.target.closest('#tokBar,#toast')) return;
     if (!info) return;
     try { vp.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }

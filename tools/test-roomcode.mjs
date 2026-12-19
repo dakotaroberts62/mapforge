@@ -119,6 +119,67 @@ const tv2 = await c1.newPage(); hook(tv2, 'tv2');
 await tv2.goto(HTTP + '?view=player'); await tv2.waitForFunction(() => window.__mf, null, { timeout: 60000 });
 await load('forest', 'ROOMCODEBC');
 check('existing BroadcastChannel sync still works between windows of the same browser', await until(async () => { const m = await tv2.evaluate(() => __mf.map ? __mf.map.seed : null); return m === 'ROOMCODEBC'; }, 30000), String(await tv2.evaluate(() => __mf.map ? __mf.map.seed : null)));
+// ---------------- v1-32 regressions: code screens stay up
+{
+  // Player view opened in the SAME browser as the DM tab gets the map via BroadcastChannel, so #waiting (with the code box) is hidden.
+  const dmB = await c1.newPage(); hook(dmB, 'dmB');
+  await dmB.goto(HTTP); await ready(dmB);
+  await dmB.evaluate(() => new Promise((r) => window.__mf.loadMap('dungeon', 'medium', 'ROOMFIX1', { done: r }))); await dmB.waitForTimeout(500);
+  await dmB.evaluate(() => document.getElementById('btnRoomStart').click());
+  await until(async () => dmB.evaluate(() => DM.Sync.room.connected), 20000);
+  const codeB = await dmB.evaluate(() => DM.Sync.room.code);
+  const pB = await c1.newPage(); hook(pB, 'pB');
+  await pB.goto(HTTP + '?view=player'); await pB.waitForTimeout(2500);
+  const pillOk = await pB.evaluate(() => { const b = document.getElementById('roomPill'); return !!b && b.getBoundingClientRect().width > 0; });
+  check('player view that already shows the map (same-browser DM tab) still offers the Room button', pillOk, `waiting=${await pB.evaluate(() => getComputedStyle(document.getElementById('waiting')).display)}`);
+  await pB.tap('#roomPill'); await pB.waitForTimeout(400);
+  check('Room button opens the code entry overlay and keeps it open', await pB.evaluate(() => !document.getElementById('roomOverlay').hidden && document.activeElement.id === 'roomOvIn'));
+  await pB.waitForTimeout(2500);
+  check('overlay stays open while typing (no auto-close)', await pB.evaluate(() => !document.getElementById('roomOverlay').hidden));
+  await pB.type('#roomOvIn', codeB.toLowerCase());
+  check('overlay input uppercases', (await pB.inputValue('#roomOvIn')) === codeB);
+  await pB.tap('#btnRoomOvGo');
+  check('joining from the overlay connects to the DM room', await until(async () => pB.evaluate(() => DM.Sync.room.role === 'player' && DM.Sync.room.gotState), 30000));
+  check('overlay closes once the room state arrived', await until(async () => pB.evaluate(() => document.getElementById('roomOverlay').hidden), 8000));
+  await dmB.evaluate(() => new Promise((r) => window.__mf.loadMap('forest', 'medium', 'ROOMFIX2', { done: r })));
+  check('room sync works after joining from the overlay', await until(async () => (await pB.evaluate(() => __mf.map && __mf.map.seed)) === 'ROOMFIX2', 30000), String(await pB.evaluate(() => __mf.map && __mf.map.seed)));
+  await pB.close(); await dmB.close();
+
+  // touch / pointer on the code input must not trigger the player fullscreen jump, and the waiting screen stays
+  const c3 = await mk(); const pC = await c3.newPage(); hook(pC, 'pC');
+  await pC.goto(HTTP + '?view=player'); await pC.waitForTimeout(1500);
+  await pC.tap('#roomIn'); await pC.waitForTimeout(400);
+  check('tapping the code box focuses it without going fullscreen', await pC.evaluate(() => document.activeElement.id === 'roomIn' && !document.fullscreenElement));
+  await pC.keyboard.type('ab1'); await pC.waitForTimeout(300);
+  check('typed code stays in the box and the waiting screen stays up', (await pC.inputValue('#roomIn')) === 'AB1' && (await pC.evaluate(() => getComputedStyle(document.getElementById('waiting')).display)) === 'flex');
+  await pC.setViewportSize({ width: 412, height: 520 }); await pC.waitForTimeout(400); // keyboard-like shrink
+  check('code box stays visible when the viewport shrinks (keyboard)', await pC.evaluate(() => { const r = document.getElementById('roomIn').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && getComputedStyle(document.getElementById('waiting')).display === 'flex'; }));
+  await pC.touchscreen.tap(200, 40); await pC.waitForTimeout(300);
+  check('tapping the waiting background still goes fullscreen', await pC.evaluate(() => !!document.fullscreenElement));
+  await c3.close();
+
+  // DM: Start TV room on a phone, code stays visible through status updates, reconnects, and reload
+  const c4 = await mk(); const dmD = await c4.newPage(); hook(dmD, 'dmD');
+  await dmD.goto(HTTP); await ready(dmD);
+  if (await dmD.evaluate(() => document.getElementById('panel').classList.contains('collapsed'))) await dmD.tap('#panelToggle');
+  await dmD.evaluate(() => document.getElementById('btnRoomStart').scrollIntoView({ block: 'center' }));
+  await dmD.tap('#btnRoomStart');
+  const shown = () => dmD.evaluate(() => { const a = document.getElementById('roomActive'), b = document.getElementById('roomCodeBig'); return getComputedStyle(a).display !== 'none' && b.textContent.length === 4 && b.getBoundingClientRect().height > 0 && !document.getElementById('panel').classList.contains('collapsed'); });
+  await dmD.waitForTimeout(300);
+  check('DM: tapping Start TV room shows the big code and keeps Controls open', await shown());
+  const codeD = await dmD.evaluate(() => DM.Sync.room.code);
+  await until(async () => dmD.evaluate(() => DM.Sync.room.connected), 20000);
+  check('DM: code still shown after connecting', (await shown()) && (await dmD.evaluate(() => DM.Sync.room.code)) === codeD);
+  await dmD.evaluate(() => DM.Sync.room._drop()); await dmD.waitForTimeout(600);
+  const during = await shown();
+  await until(async () => dmD.evaluate(() => DM.Sync.room.connected), 25000);
+  check('DM: code stays visible during a disconnect and after reconnecting', during && (await shown()) && (await dmD.evaluate(() => DM.Sync.room.code)) === codeD);
+  await dmD.evaluate(() => { document.getElementById('chkFollow').click(); }); await dmD.waitForTimeout(500);
+  check('DM: code stays visible after other control changes', await shown());
+  await dmD.reload(); await ready(dmD); await dmD.waitForTimeout(1500);
+  check('DM: code still shown after a reload (sessionStorage)', (await dmD.evaluate(() => DM.Sync.room.code)) === codeD && (await dmD.evaluate(() => getComputedStyle(document.getElementById('roomActive')).display !== 'none')));
+  await c4.close();
+}
 check('no page errors', errs.length === 0, errs.slice(0, 4).join(' | '));
 await b.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED'); process.exit(fails ? 1 : 0);
