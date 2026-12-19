@@ -101,8 +101,8 @@
     let rx = 0, ry = 0, rw = info.W, rh = info.H;
     if (rect) { rx = rect.x0 * info.W; ry = rect.y0 * info.H; rw = (rect.x1 - rect.x0) * info.W; rh = (rect.y1 - rect.y0) * info.H; }
     const pad = ROLE === 'player' || S.mirror ? 1 : 0.97;
+    view.fitS = Math.min(w / info.W, h / info.H) * pad;
     const s = Math.min(w / rw, h / rh) * pad;
-    if (!rect) view.fitS = s;
     view.s = s; view.x = (w - rw * s) / 2 - rx * s; view.y = (h - rh * s) / 2 - ry * s;
     if (!rect) view.user = false;
     applyView();
@@ -269,11 +269,21 @@
     if (S.fog.on) DM.Fog.draw(cFog, S.fog);
   }
   let fogRaf = 0;
-  function fogDirty() { if (fogRaf) return; fogRaf = requestAnimationFrame(() => { fogRaf = 0; DM.Fog.draw(cFog, S.fog); }); }
+  function fogDirty() { if (fogRaf) return; fogRaf = requestAnimationFrame(() => { fogRaf = 0; DM.Fog.draw(cFog, S.fog); renderTokens(); }); }
 
   /* ------------------------------------------------------------ tokens */
   const els = new Map();
   function tokenById(id) { return S.tokens.find((t) => t.id === id); }
+  function monsterInFog(t) {
+    if (!S.fog || !S.fog.on || t.kind === 'pc') return false;
+    const cells = DM.sizeCells(t.size);
+    const x0 = Math.floor(t.x), y0 = Math.floor(t.y);
+    const x1 = Math.floor(t.x + Math.max(0.01, cells - 0.01)), y1 = Math.floor(t.y + Math.max(0.01, cells - 0.01));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (x >= 0 && y >= 0 && x < S.fog.w && y < S.fog.h && S.fog.cells[y * S.fog.w + x]) return false;
+    }
+    return true;
+  }
   function renderTokens() {
     if (!info) return;
     const cp = info.cp, seen = new Set();
@@ -302,6 +312,7 @@
       el.style.width = el.style.height = cells * cp + 'px';
       el.style.zIndex = String(10 + (6 - Math.round(cells)) * 2 + (S.sel === t.id ? 30 : 0));
       el.classList.toggle('hid', !!t.hidden);
+      el.classList.toggle('foghid', monsterInFog(t));
       el.classList.toggle('sel', S.sel === t.id && !pv());
     });
     for (const [id, el] of els) if (!seen.has(id)) { el.remove(); els.delete(id); }
@@ -340,7 +351,7 @@
       ul.appendChild(li);
     }
   }
-  function commit() { saveMap(); renderTokens(); publish(); }
+  function commit() { if (ROLE === 'dm') ext('onTokensCommit', S.tokens); saveMap(); renderTokens(); publish(); }
   function removeToken(id) {
     S.tokens = S.tokens.filter((t) => t.id !== id);
     if (S.sel === id) S.sel = null;
@@ -385,7 +396,13 @@
   function revealAround(t) {
     if (!S.fog || !S.fog.on || !S.autoReveal || t.kind !== 'pc' || t.hidden) return;
     const c = DM.sizeCells(t.size);
-    if (DM.Fog.paint(S.fog, t.x + c / 2, t.y + c / 2, 6 + c / 2, true)) fogDirty();
+    let n = 0;
+    if (c <= 1) n = DM.Fog.paintLOS(S.fog, map, t.x + c / 2, t.y + c / 2, 6 + c / 2);
+    else {
+      const f = Math.ceil(c), x0 = Math.floor(t.x), y0 = Math.floor(t.y);
+      for (let yy = 0; yy < f; yy++) for (let xx = 0; xx < f; xx++) n += DM.Fog.paintLOS(S.fog, map, x0 + xx + 0.5, y0 + yy + 0.5, 6);
+    }
+    if (n) fogDirty();
   }
   const snapV = (v, step) => Math.round(v / step) * step;
   function footWalkable(x, y, cells) {
@@ -441,13 +458,13 @@
       const up = map.objs.find((o) => o.t === 'stairs' && o.kind === 'up');
       const pc = S.tokens.find((t) => t.kind === 'pc');
       if (pc) revealAround(pc);
-      else if (up) DM.Fog.paint(S.fog, up.x + 0.5, up.y + 0.5, 5.5, true);
+      else if (up) DM.Fog.paintLOS(S.fog, map, up.x + 0.5, up.y + 0.5, 5.5);
       else {
-        for (let r = 0; r < 20; r++) { const x = (map.w >> 1) + r, y = map.h >> 1; if (DM.walkable(map, x, y)) { DM.Fog.paint(S.fog, x, y, 5.5, true); break; } }
+        for (let r = 0; r < 20; r++) { const x = (map.w >> 1) + r, y = map.h >> 1; if (DM.walkable(map, x, y)) { DM.Fog.paintLOS(S.fog, map, x + 0.5, y + 0.5, 5.5); break; } }
       }
       for (const t of S.tokens) revealAround(t);
     }
-    drawFog(); saveMap(); updateUI(); publish();
+    drawFog(); renderTokens(); saveMap(); updateUI(); publish();
   }
   const brushRadius = () => (S.brushSize === 1 ? 0.7 : S.brushSize * 0.85);
   const brushActive = () => S.fog && S.fog.on && S.brush !== 'off' && !pv();
@@ -465,8 +482,21 @@
   const ptrs = new Map();
   let pinch = null, lastTap = { t: 0, x: 0, y: 0 };
   vp.addEventListener('pointerdown', (e) => {
-    if (ROLE === 'player') { if (!(e.target.closest && e.target.closest('#waitRoom, #roomPill, #roomOverlay'))) goFullscreen(); return; } // room-code entry: no fullscreen jump while typing the code
-    if (e.target.closest('#tokBar,#toast')) return;
+    if (ROLE === 'player') {
+      if (document.body.classList.contains('no-state')) {
+        if (!(e.target.closest && e.target.closest('#waitRoom, #roomPill, #roomOverlay, #pvControls'))) goFullscreen();
+        return;
+      }
+      if (e.target.closest && e.target.closest('#roomPill, #roomOverlay, #pvControls, #toast')) return;
+      if (!info) return;
+      try { vp.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+      const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), type: 'pan', moved: false };
+      ptrs.set(e.pointerId, p);
+      const pans = [...ptrs.values()].filter((q) => q.type === 'pan');
+      if (pans.length === 2) startPinch(pans);
+      return;
+    }
+    if (e.target.closest('#tokBar,#trapBar,#toast')) return;
     if (!info) return;
     try { vp.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
     const p = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, t: performance.now(), type: 'pan', moved: false };
@@ -481,7 +511,7 @@
     for (const q of ptrs.values()) if (q !== p && q.type === 'ext') { try { if (q.ext.onPointerCancel) q.ext.onPointerCancel(q); } catch (x) { console.error(x); } q.type = 'pan'; q.moved = true; q.lx = q.x; q.ly = q.y; }
     const claim = !pv() && ptrs.size === 1 ? extAny('onPointerDown', p, e) : null;
     if (claim) { p.type = 'ext'; p.ext = claim; }
-    else if (tok && !(pv() && tok.hidden)) {
+    else if (tok && !(pv() && (tok.hidden || monsterInFog(tok)))) {
       const [cx, cy] = toCell(e.clientX, e.clientY);
       p.type = 'token'; p.tok = tok; p.gx = cx - tok.x; p.gy = cy - tok.y; p.ox = tok.x; p.oy = tok.y; tok._ox = tok.x; tok._oy = tok.y;
       tokEl.classList.add('dragging');
@@ -565,7 +595,7 @@
   vp.addEventListener('pointerup', endPtr);
   vp.addEventListener('pointercancel', endPtr);
   vp.addEventListener('wheel', (e) => {
-    if (ROLE === 'player' || !info) return;
+    if (!info || (ROLE === 'player' && document.body.classList.contains('no-state'))) return;
     e.preventDefault();
     if (view.lock) return;
     const r = vp.getBoundingClientRect();
@@ -610,7 +640,7 @@
     updateModeClasses(); setTimeout(() => fit(), 120); updateUI();
   }
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && S.mirror && S.fsWas) exitMirror(); S.fsWas = !!document.fullscreenElement; });
-  g.addEventListener('resize', () => { if (!info) return; if (ROLE === 'player') fit(lastFollow); else if (!view.user) fit(); else { clampView(); applyView(); } });
+  g.addEventListener('resize', () => { if (!info) return; if (ROLE === 'player') { if (lastFollow) fit(lastFollow); else if (!view.user) fit(); else { clampView(); applyView(); } } else if (!view.user) fit(); else { clampView(); applyView(); } });
   g.addEventListener('orientationchange', () => setTimeout(() => g.dispatchEvent(new Event('resize')), 250));
 
   /* ------------------------------------------------------------ sync */
@@ -628,17 +658,26 @@
     clearTimeout(pubT);
     pubT = setTimeout(() => DM.Sync.send(buildState()), now ? 0 : 35);
   }
+  let lastFollowSig = '';
   function applyRemote(m) {
     if (m.k !== 'state') return;
     document.body.classList.remove('no-state');
     S.grid = m.grid; S.names = m.names; cGrid.style.display = S.grid ? 'block' : 'none';
     document.body.classList.toggle('nonames', !S.names);
     const key = keyOf(m.type, m.size, m.seed);
-    const finish = () => {
+    const finish = (isNew) => {
       S.tokens = m.tokens || [];
       S.fog.on = m.fog.on; DM.Fog.decode(S.fog, m.fog.rle);
       drawFog(); renderTokens(); ext('onRemoteState', m);
-      lastFollow = m.follow; fit(m.follow);
+      const prevFollow = lastFollow;
+      lastFollow = m.follow;
+      if (m.follow) {
+        const fsig = JSON.stringify(m.follow);
+        if (isNew || fsig !== lastFollowSig || !view.user) { lastFollowSig = fsig; fit(m.follow); view.user = false; }
+      } else {
+        lastFollowSig = '';
+        if (isNew || !view.user || prevFollow && !view.user) fit();
+      }
     };
     if (key !== curKey || !map) {
       $('loading').classList.add('on');
@@ -649,10 +688,10 @@
         S.fog = DM.Fog.create(map); els.forEach((el) => el.remove()); els.clear();
         ext('onMapLoad', { map, info, rec: null, role: ROLE });
         cGrid.style.display = S.grid ? 'block' : 'none';
-        finish(); $('loading').classList.remove('on'); scheduleGuard();
+        finish(true); $('loading').classList.remove('on'); scheduleGuard();
         if (pending) { const p = pending; pending = null; applyRemote(p); }
       }, 20);
-    } else if (!$('loading').classList.contains('on')) finish();
+    } else if (!$('loading').classList.contains('on')) finish(false);
     else pending = m;
   }
   let pending = null;
@@ -667,7 +706,7 @@
     if (S.grid) x.drawImage(cGrid, 0, 0);
     ext('onExport', x, info);
     for (const t of S.tokens) {
-      if (t.hidden) continue;
+      if (t.hidden || monsterInFog(t)) continue;
       const f = DM.sizeCells(t.size) * info.cp;
       DM.drawToken(x, t, t.x * info.cp, t.y * info.cp, f, { num: DM.tokenNum(S.tokens, t), label: S.names, title: DM.tokenTitle(S.tokens, t), cp: info.cp });
     }
@@ -834,8 +873,8 @@
     $('tbDup').onclick = () => { const t = tokenById(S.sel); if (!t) return; const c = addToken(Object.assign({}, t, { id: undefined })); S.sel = c.id; commit(); };
     // fog
     $('btnFog').onclick = () => fogEnable(!S.fog.on);
-    $('btnRevealAll').onclick = () => { DM.Fog.fill(S.fog, 1); if (!S.fog.on) S.fog.on = true; drawFog(); saveMap(); updateUI(); publish(); };
-    $('btnHideAll').onclick = () => { DM.Fog.fill(S.fog, 0); S.fog.on = true; for (const t of S.tokens) revealAround(t); drawFog(); saveMap(); updateUI(); publish(); };
+    $('btnRevealAll').onclick = () => { DM.Fog.fill(S.fog, 1); if (!S.fog.on) S.fog.on = true; drawFog(); renderTokens(); saveMap(); updateUI(); publish(); };
+    $('btnHideAll').onclick = () => { DM.Fog.fill(S.fog, 0); S.fog.on = true; for (const t of S.tokens) revealAround(t); drawFog(); renderTokens(); saveMap(); updateUI(); publish(); };
     $('segBrush').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.brush = b.dataset.brush; if (S.brush !== 'off' && !S.fog.on) fogEnable(true); updateUI(); };
     $('tvBrush').onclick = () => { S.brush = { off: 'reveal', reveal: 'hide', hide: 'off' }[S.brush]; if (S.brush !== 'off' && !S.fog.on) fogEnable(true); updateUI(); showTvBar(); };
     $('segBrushSize').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.brushSize = parseInt(b.dataset.bs, 10); updateUI(); } };
@@ -880,6 +919,32 @@
   function boot() {
     ext('init', { DM, ROLE, S, view, $, addToken, commit, vp, stage, tokLayer, get map() { return map; }, get info() { return info; }, toCell, saveMap, publish, toast, updateUI, renderTokens, pv, fit, rerender });
     if (ROLE === 'player') {
+      // compact bottom-right zoom / fit / fullscreen controls (Sync puts the Room pill right beside them)
+      const bar = document.createElement('div'); bar.id = 'pvControls';
+      bar.innerHTML = `<button id="pvZoomOut" class="pv-map-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>` +
+        `<button id="pvZoomIn" class="pv-map-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>` +
+        `<button id="pvFit" class="pv-map-btn" type="button" title="Fit map to screen">Fit</button>` +
+        `<button id="pvFs" class="pv-map-btn" type="button" title="Toggle full screen" aria-label="Toggle full screen">⛶</button>`;
+      document.body.appendChild(bar);
+      const pill = $('roomPill'); if (pill) bar.appendChild(pill);
+      for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click']) bar.addEventListener(ev, (e) => e.stopPropagation());
+      const zCenter = (factor) => { if (!info) return; const { w, h } = vpSize(); zoomAt(w / 2, h / 2, view.s * factor); };
+      $('pvZoomIn').onclick = () => zCenter(1.25);
+      $('pvZoomOut').onclick = () => zCenter(0.8);
+      $('pvFit').onclick = () => { if (info) fit(); };
+      $('pvFs').onclick = () => { if (document.fullscreenElement) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } } else goFullscreen(); };
+      g.addEventListener('keydown', (e) => {
+        if (/INPUT|SELECT|TEXTAREA/.test((e.target.tagName || ''))) return;
+        const ov = $('roomOverlay'); if (ov && !ov.hidden) return;
+        if (!info || document.body.classList.contains('no-state')) return;
+        if (e.key === '+' || e.key === '=') { zCenter(1.25); e.preventDefault(); }
+        else if (e.key === '-' || e.key === '_') { zCenter(0.8); e.preventDefault(); }
+        else if (e.key === '0' || e.key === 'f' || e.key === 'F') { fit(); e.preventDefault(); }
+        else if (e.key === 'ArrowLeft') { view.x += 80; view.user = true; clampView(); applyView(); e.preventDefault(); }
+        else if (e.key === 'ArrowRight') { view.x -= 80; view.user = true; clampView(); applyView(); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { view.y += 80; view.user = true; clampView(); applyView(); e.preventDefault(); }
+        else if (e.key === 'ArrowDown') { view.y -= 80; view.user = true; clampView(); applyView(); e.preventDefault(); }
+      });
       DM.Sync.on('message', applyRemote);
       DM.Sync.initPlayer();
       wakeLock();

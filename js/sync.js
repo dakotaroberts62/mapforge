@@ -263,7 +263,8 @@
 #roomIn{width:5.2em!important;font:700 44px/1 ui-monospace,Menlo,Consolas,monospace!important;letter-spacing:.2em;text-align:center;text-transform:uppercase;min-height:72px!important;padding:0 0 0 .2em!important}
 #btnRoomGo{min-height:72px;font-size:22px;padding:0 26px}
 #roomWaitStatus{font-size:16px;min-height:1.4em;opacity:.9}
-#roomPill{position:fixed;right:10px;bottom:10px;z-index:40;min-height:40px;padding:0 12px;border-radius:20px;font-size:15px;opacity:.55;background:rgba(20,15,10,.85)}
+#roomPill{position:fixed;right:10px;bottom:10px;z-index:40;min-height:40px;padding:0 12px;border-radius:20px;font-size:15px;opacity:.62;background:rgba(20,15,10,.86)}
+#pvControls #roomPill{position:static;right:auto;bottom:auto}
 #roomPill:focus,#roomPill:hover{opacity:1}
 #roomOverlay{position:fixed;inset:0;z-index:45;display:flex;align-items:center;justify-content:center;background:rgba(11,9,7,.94);color:var(--dim);text-align:center}
 #roomOverlay[hidden]{display:none}
@@ -325,7 +326,7 @@
     const ov = el('div', { id: 'roomOverlay', hidden: '' }, `<div class="card"><h2>Room code</h2><div class="lbl">Enter the 4-character code shown on the DM screen</div>
       <div class="rowb"><input id="roomOvIn" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code" placeholder="CODE"><button id="btnRoomOvGo" class="accent big">Connect</button></div>
       <div id="roomOvStatus" role="status"></div><div class="rowb"><button id="btnRoomOvClose">Close</button><button id="btnRoomOvLeave" hidden>Leave room</button></div></div>`);
-    g.document.body.appendChild(pill); g.document.body.appendChild(ov);
+    ($('pvControls') || g.document.body).appendChild(pill); g.document.body.appendChild(ov);
     for (const ev of ['click', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'dblclick']) { pill.addEventListener(ev, (e) => e.stopPropagation()); ov.addEventListener(ev, (e) => e.stopPropagation()); }
     const oin = $('roomOvIn');
     oin.addEventListener('input', () => { oin.value = norm(oin.value); });

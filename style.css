@@ -44,7 +44,7 @@ body.nonames .tlabel{display:none}
 .tok.sel::after{content:"";position:absolute;inset:-6%;border-radius:50%;border:3px solid #ffd36b;box-shadow:0 0 14px #ffd36b;pointer-events:none;animation:pulse 1.2s infinite}
 .tok.dragging{z-index:50;filter:drop-shadow(0 6px 10px rgba(0,0,0,.6));cursor:grabbing}
 .tok.hid{opacity:.5}
-body.pv .tok.hid{display:none}
+body.pv .tok.hid,body.pv .tok.foghid{display:none}
 body.pv #cFog{opacity:1}
 body.pv .tok.sel::after{display:none}
 @keyframes pulse{50%{opacity:.45}}
@@ -171,3 +171,9 @@ body.pv #shopCard,body.role-player #shopCard{display:none}
 
 /* map animation (js/anim.js): sits under tokens + fog */
 #cAnim{pointer-events:none}
+
+/* player view zoom / fit / fullscreen controls + Room pill container */
+#pvControls{position:fixed;right:10px;bottom:10px;z-index:40;display:flex;gap:6px;align-items:center}
+#pvControls button{min-height:40px;min-width:40px;padding:0 11px;border-radius:20px;font-size:15px;opacity:.62;background:rgba(20,15,10,.86);border:1px solid var(--line);color:var(--text)}
+#pvControls button:hover,#pvControls button:focus{opacity:1}
+body.no-state #pvControls .pv-map-btn{display:none}
