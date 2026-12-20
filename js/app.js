@@ -713,6 +713,7 @@
       const f = DM.sizeCells(t.size) * info.cp;
       DM.drawToken(x, t, t.x * info.cp, t.y * info.cp, f, { num: DM.tokenNum(S.tokens, t), label: S.names, title: DM.tokenTitle(S.tokens, t), cp: info.cp });
     }
+    ext('onExportTop', x, info); // weather particles: a still frame above tokens, under the fog
     if (S.fog && S.fog.on) x.drawImage(cFog, 0, 0, info.W, info.H);
     const name = `dnd-${S.type}-${S.size}-${S.seed}.png`;
     c.toBlob(async (blob) => {

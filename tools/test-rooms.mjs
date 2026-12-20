@@ -31,7 +31,7 @@ const findRock = (w, h) => p.evaluate(([w, h]) => { const m = __mf.map; for (let
 // ---------------------------------------------------------------- UI
 await load('dungeon', 'ROOMS1'); await openDraw();
 const ui = await p.evaluate(() => ({ brushes: [...document.querySelectorAll('#drStrip [data-brush]')].map((b) => b.dataset.brush).join(), modesHidden: document.getElementById('drRoomModes').hidden, redo: !!document.getElementById('drRedo') }));
-check('Room brush sits in the draw tray (with redo); sub-modes hidden until Room is picked', ui.brushes === 'tree,rock,path,room,erase' && ui.modesHidden && ui.redo, JSON.stringify(ui));
+check('Room brush sits in the draw tray (with redo); sub-modes hidden until Room is picked', ui.brushes === 'tree,rock,path,room,erase,snow,ice,leaves,serase' && ui.modesHidden && ui.redo, JSON.stringify(ui));
 await p.click('#drStrip [data-brush="room"]'); await p.waitForTimeout(150);
 const ui2 = await p.evaluate(() => ({ modes: [...document.querySelectorAll('#drRoomModes [data-rm]')].filter((b) => !b.hidden).map((b) => b.textContent).join(), hidden: document.getElementById('drRoomModes').hidden, hint: document.getElementById('drHint').textContent }));
 check('Room shows Room / Corridor / Floor / Door / Erase / Erase box / Restore', !ui2.hidden && ui2.modes === 'Room,Corridor,Floor,Door,Erase,Erase box,Restore', JSON.stringify(ui2));

@@ -17,6 +17,7 @@
   const DENS = { tree: [0.8, 0.55, 0.42], rock: [0.55, 0.34, 0.26] }; // per-square chance, by brush size
   const ERASES = new Set(['tree', 'rock', 'bush']);
   const MAX_PTS = 30000, MAX_UNDO = 40, STEP = 0.3;
+  const SEASON_BRUSHES = new Set(['snow', 'ice', 'leaves', 'serase']);
   const B = { api: null, paths: [], canvas: null, drawing: false, brush: 'tree', size: 1, undo: [], redo: [], rm: 'room', rs: null, prev: null, collapsedByUs: false, clearArm: 0, st: null, sig: '', iconType: '', lastPub: 0 };
   let raf = 0;
 
@@ -129,7 +130,7 @@
   function beginStroke() {
     const U = DM.DecorUI.state, map = B.api.map, items = U.items;
     let n = 0; for (const it of items) { const m = /^d(\d+)$/.exec(it.id || ''); if (m) n = Math.max(n, +m[1]); }
-    B.st = { brush: B.brush, size: B.size, added: [], removed: [], genCut: [], pset: new Set(), pflat: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
+    B.st = { seasonBefore: DM.Season ? DM.Season.snapshot() : null, brush: B.brush, size: B.size, added: [], removed: [], genCut: [], pset: new Set(), pflat: [], pathsBefore: B.paths.slice(), occ: cellsOf(items), nid: n + 1, seen: new Set(), last: null, sm: null, ps: null, salt: seedOf(map), blocked: 0, changed: false };
     return B.st;
   }
   function tryPlace(st, x, y, force) {
@@ -182,7 +183,8 @@
     }
   }
   function applyAt(st, cx, cy) {
-    if (st.brush === 'erase') return eraseDisc(st, cx, cy);
+    if (SEASON_BRUSHES.has(st.brush)) { if (DM.Season && DM.Season.paintDisc(cx, cy, SIZES[st.size].r, st.brush)) st.changed = true; return; }
+    if (st.brush === 'erase') { if (DM.Season && DM.Season.paintDisc(cx, cy, SIZES[st.size].r + 0.15, 'serase')) st.changed = true; return eraseDisc(st, cx, cy); }
     if (st.brush === 'path') {
       if (totalPts() >= MAX_PTS) { if (!st.full) { st.full = true; B.api.toast('That is a lot of path - undo or clear some first'); } return; }
       if (!st.ps) { st.ps = { w: st.size, p: [] }; B.paths.push(st.ps); }
@@ -208,13 +210,15 @@
     schedule();
     const now = performance.now(); if (st.changed && now - B.lastPub > 220) { B.lastPub = now; B.api.publish(true); } // live to the TV while you paint
   }
+  const seasonDiffers = (a, b) => { if (!a && !b) return false; if (!a || !b || a.length !== b.length) return true; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return true; return false; };
   function endStroke(st) {
     if (!st) return;
     B.st = null;
     let edits = null;
-    if (st.pflat && st.pflat.length) { hidePreview(); const RM = DM.Rooms, before = RM.copy(); if (RM.addOps([['p', st.pflat]])) edits = before; }
+    if (st.pflat && st.pflat.length) { hidePreview(); const RM = DM.Rooms, before = RM.copy(); if (RM.addOps([['p', st.pflat]])) edits = before; if (DM.Season && DM.Season.eraseOps([['p', st.pflat]])) st.changed = true; }
     if (!st.changed && !edits) { if (st.pflat && st.pflat.length) B.api.toast('Those path squares cannot be erased here'); else if (st.brush !== 'erase' && st.blocked) B.api.toast('Props go on open floor - not on walls, rock, water or doors'); return; }
-    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, genCut: st.genCut, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore, editsBefore: edits });
+    const seasonChanged = DM.Season && seasonDiffers(st.seasonBefore, DM.Season.snapshot());
+    B.undo.push({ added: st.added.map((i) => i.id), removed: st.removed, genCut: st.genCut, pathsBefore: st.brush === 'tree' || st.brush === 'rock' ? null : st.pathsBefore, editsBefore: edits, seasonBefore: seasonChanged ? st.seasonBefore : undefined, season: !!seasonChanged });
     if (B.undo.length > MAX_UNDO) B.undo.shift();
     B.redo = [];
     finishChange(!!edits);
@@ -228,7 +232,9 @@
   function undo() {
     const e = B.undo.pop(); if (!e) return;
     const U = DM.DecorUI.state, ids = new Set(e.added), RM = DM.Rooms;
-    B.redo.push({ added: U.items.filter((i) => ids.has(i.id)), removed: e.removed, genCut: e.genCut, genBack: e.genBack, pathsAfter: e.pathsBefore ? B.paths : null, editsAfter: e.editsBefore && RM ? RM.copy() : null, orig: e });
+    const seasonAfter = e.season && DM.Season ? DM.Season.snapshot() : undefined;
+    if (e.season && DM.Season) DM.Season.restore(e.seasonBefore);
+    B.redo.push({ seasonAfter, added: U.items.filter((i) => ids.has(i.id)), removed: e.removed, genCut: e.genCut, genBack: e.genBack, pathsAfter: e.pathsBefore ? B.paths : null, editsAfter: e.editsBefore && RM ? RM.copy() : null, orig: e });
     U.items = U.items.filter((i) => !ids.has(i.id)); for (const it of e.removed) U.items.push(it);
     if (e.pathsBefore) B.paths = e.pathsBefore;
     if (e.genCut && e.genCut.length && DM.Trees) DM.Trees.restore(e.genCut);
@@ -238,6 +244,7 @@
   }
   function redo() {
     const r = B.redo.pop(); if (!r) return;
+    if (r.seasonAfter !== undefined && DM.Season) DM.Season.restore(r.seasonAfter);
     const U = DM.DecorUI.state, rem = new Set(r.removed.map((i) => i.id)), RM = DM.Rooms;
     U.items = U.items.filter((i) => !rem.has(i.id)).concat(r.added);
     if (r.pathsAfter) B.paths = r.pathsAfter;
@@ -346,8 +353,9 @@
   function commitRoomOps(ops, msg) {
     const RM = DM.Rooms, before = RM.copy(), pb = B.paths.slice(), wipes = ops.some((o) => o[0] === 'x' || o[0] === 'w');
     const ok = RM.addOps(ops), cut = wipes && B.paths.length ? cutDrawnPaths(ops) : false;
-    if (!ok && !cut) { B.api.toast(msg || 'Nothing to change there'); return false; }
-    B.undo.push({ added: [], removed: [], genCut: [], editsBefore: ok ? before : null, pathsBefore: cut ? pb : null }); if (B.undo.length > MAX_UNDO) B.undo.shift();
+    const sb = DM.Season ? DM.Season.snapshot() : null, sc = !!(wipes && DM.Season && DM.Season.eraseOps(ops));
+    if (!ok && !cut && !sc) { B.api.toast(msg || 'Nothing to change there'); return false; }
+    B.undo.push({ added: [], removed: [], genCut: [], editsBefore: ok ? before : null, pathsBefore: cut ? pb : null, seasonBefore: sc ? sb : undefined, season: sc }); if (B.undo.length > MAX_UNDO) B.undo.shift();
     B.redo = []; finishChange(ok); return true;
   }
   function doorTap(fx, fy) {
@@ -381,7 +389,8 @@
   const roomCancel = () => { B.rs = null; hidePreview(); };
 
   /* ------------------------------------------------------------------ UI */
-  const HINT = { tree: 'Trees · drag to paint a stand of trees, tap for one', rock: 'Rocks · drag to scatter rocks, tap for one', path: 'Path · drag to draw a trail', erase: 'Eraser · drag over trees, rocks, drawn and generated paths to remove them', room: 'Room' };
+  const HINT = { snow: 'Snow · drag to paint snowdrifts (any map)', ice: 'Ice · drag to paint slippery cracked ice', leaves: 'Leaves · drag to scatter autumn leaves', serase: 'Erase snow · drag to remove painted snow, ice and leaves only',
+    tree: 'Trees · drag to paint a stand of trees, tap for one', rock: 'Rocks · drag to scatter rocks, tap for one', path: 'Path · drag to draw a trail', erase: 'Eraser · drag over trees, rocks, drawn and generated paths to remove them', room: 'Room' };
   function pathIcon() {
     const c = document.createElement('canvas'); c.width = c.height = 80; const x = c.getContext('2d'), map = B.api.map || { type: 'forest', seed: 'x', w: 3, h: 3 };
     x.save(); x.beginPath(); x.rect(0, 0, 80, 80); x.clip();
@@ -405,9 +414,11 @@
     };
     const ic = (kind) => { const c = document.createElement('canvas'); c.width = c.height = 80; D.drawIcon(c.getContext('2d'), kind, 80, 0); return c; };
     add('tree', 'Trees', ic('tree')); add('rock', 'Rocks', ic('rock')); add('path', 'Path', pathIcon()); add('room', 'Room', roomIcon()); add('erase', 'Eraser', '⌫');
+    add('snow', 'Snow', '❄️'); add('ice', 'Ice', '🧊'); add('leaves', 'Leaves', '🍂'); add('serase', 'Erase snow', '🧽');
     updateUI();
   }
   function updateUI() {
+    if (DM.Season && DM.Season.updateUI) DM.Season.updateUI();
     const tray = $('drawTray'); if (!tray) return;
     tray.hidden = !B.drawing;
     const btn = $('btnDraw'); btn.setAttribute('aria-pressed', String(B.drawing)); btn.textContent = B.drawing ? '✓ Done drawing' : '✏️ Draw';
@@ -416,6 +427,7 @@
     $('drawCount').textContent = `${n} drawn prop${n === 1 ? '' : 's'} · ${B.paths.length} path stroke${B.paths.length === 1 ? '' : 's'}` + (ne ? ` · ${ne} room edit${ne === 1 ? '' : 's'}` : '');
     if (!B.drawing) return;
     tray.querySelectorAll('[data-brush]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.brush === B.brush)));
+    const sb = tray.querySelector(`[data-brush="${B.brush}"]`); if (sb && SEASON_BRUSHES.has(B.brush) && sb.scrollIntoView) { try { sb.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) { /* ignore */ } }
     tray.querySelectorAll('[data-size]').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.size === B.size)));
     $('drUndo').disabled = !B.undo.length; $('drRedo').disabled = !B.redo.length;
     const modes = $('drRoomModes'), t = B.api.map ? B.api.map.type : 'dungeon', labels = RM_LABEL[t] || RM_LABEL.dungeon;
@@ -523,5 +535,6 @@
     },
     onPointerCancel(p) { if (B.brush === 'room') { roomCancel(); return; } if (p.draw && p.draw.started && B.st) endStroke(B.st); },
   });
-  DM.Draw = { state: B, start: startDraw, stop: stopDraw, undo, clear: clearDrawings, paintPaths, drawPaths, encodePaths, redo, setBrush: (b) => { B.brush = b; updateUI(); }, setSize: (s) => { B.size = s; updateUI(); } };
+  function pushSeasonUndo(before) { B.undo.push({ added: [], removed: [], genCut: [], pathsBefore: null, editsBefore: null, seasonBefore: before, season: true }); if (B.undo.length > MAX_UNDO) B.undo.shift(); B.redo = []; updateUI(); }
+  DM.Draw = { pushSeasonUndo, state: B, start: startDraw, stop: stopDraw, undo, clear: clearDrawings, paintPaths, drawPaths, encodePaths, redo, setBrush: (b) => { B.brush = b; updateUI(); }, setSize: (s) => { B.size = s; updateUI(); } };
 })(window);
